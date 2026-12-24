@@ -2008,3 +2008,11 @@ button {
     scroll-behavior: auto !important;
   }
 }
+
+/* Utility toggle row wrapping cleanly on narrow screens */
+.utility-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

@@ -64,6 +64,7 @@
       this.segments = [];
       this.lastPoint = null;
       this.lastKnownPosition = null;
+      this.lastGpsEventTs = 0;
       this.needsNewSegment = false;
       this.totalPoints = 0;
 
@@ -505,7 +506,9 @@
           if (computedSpeed < STATIONARY_SPEED_MPS) {
             this.currentSpeedMps = 0;
             this._emitTelemetry();
-            this.onPosition({ lat: latitude, lng: longitude, accuracy, heading: this.headingDeg });
+            // Persist immediately when any meaningful point arrives during background transitions
+      this.lastGpsEventTs = Date.now();
+      this.onPosition({ lat: latitude, lng: longitude, accuracy, heading: this.headingDeg });
             return;
           }
         }
@@ -546,6 +549,8 @@
       this.lastPoint = candidate;
       this.totalPoints += 1;
 
+      // Persist immediately when any meaningful point arrives during background transitions
+      this.lastGpsEventTs = Date.now();
       this.onPosition({ lat: latitude, lng: longitude, accuracy, heading: this.headingDeg });
       this.onPoint(candidate, isNewSeg);
       this._emitTelemetry();
@@ -630,6 +635,32 @@
       if (this.simTimerId) {
         clearInterval(this.simTimerId);
         this.simTimerId = null;
+      }
+    }
+
+    /** Immediately save active trip snapshot (called on visibilitychange/pagehide) */
+    persistNow() {
+      this._persistSnapshot();
+    }
+
+    /** Recover GPS watch & wake lock cleanly after screen wakes or app returns to foreground */
+    onAppResume() {
+      if (this.state !== 'tracking') return;
+      this._requestWakeLock();
+      this._emitTelemetry();
+
+      if (this.isDemo) return;
+      if (this.watchId == null) {
+        this._startGpsWatch();
+      }
+      if (!this.lastGpsEventTs || Date.now() - this.lastGpsEventTs > 4000) {
+        if (navigator.geolocation) {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => this._handleGpsPosition(pos),
+            () => {},
+            { enableHighAccuracy: true, timeout: 10000, maximumAge: 2000 }
+          );
+        }
       }
     }
 

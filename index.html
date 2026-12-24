@@ -29,7 +29,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
 
   <!-- App Styles -->
-  <link rel="stylesheet" href="./css/styles.css?v=4" />
+  <link rel="stylesheet" href="./css/styles.css?v=5" />
 </head>
 <body>
   <div class="app-shell" id="appShell" data-state="idle" data-sheet="default">
@@ -271,11 +271,18 @@
 
         <!-- Subtle Utility Row (desktop + expanded mobile) -->
         <div class="utility-row">
-          <label class="toggle-chip" title="Keep mobile screen awake while tracking">
-            <input type="checkbox" id="wakeLockToggle" checked />
-            <span class="toggle-indicator"></span>
-            <span>Keep screen on</span>
-          </label>
+          <div class="utility-toggles">
+            <label class="toggle-chip" title="Keep mobile screen awake while tracking">
+              <input type="checkbox" id="wakeLockToggle" checked />
+              <span class="toggle-indicator"></span>
+              <span>Keep screen on</span>
+            </label>
+            <label class="toggle-chip" title="Show silent lock-screen trip notification with Pause/Stop controls (does not interrupt music)">
+              <input type="checkbox" id="bgNotifyToggle" />
+              <span class="toggle-indicator"></span>
+              <span>Lock-screen alert</span>
+            </label>
+          </div>
           <span class="points-counter mono-num" id="pointsCountLabel">0 GPS pts</span>
         </div>
 
@@ -533,11 +540,11 @@
   </div>
 
   <!-- App Modules -->
-  <script src="./js/utils.js?v=4" defer></script>
-  <script src="./js/storage.js?v=4" defer></script>
-  <script src="./js/speedometer.js?v=4" defer></script>
-  <script src="./js/map.js?v=4" defer></script>
-  <script src="./js/tracker.js?v=4" defer></script>
-  <script src="./js/app.js?v=4" defer></script>
+  <script src="./js/utils.js?v=5" defer></script>
+  <script src="./js/storage.js?v=5" defer></script>
+  <script src="./js/speedometer.js?v=5" defer></script>
+  <script src="./js/map.js?v=5" defer></script>
+  <script src="./js/tracker.js?v=5" defer></script>
+  <script src="./js/app.js?v=5" defer></script>
 </body>
 </html>

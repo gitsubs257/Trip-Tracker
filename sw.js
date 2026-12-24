@@ -1,16 +1,16 @@
-const CACHE_NAME = 'waypulse-v4';
-const RUNTIME_CACHE = 'waypulse-runtime-v4';
+const CACHE_NAME = 'waypulse-v5';
+const RUNTIME_CACHE = 'waypulse-runtime-v5';
 
 const APP_SHELL = [
   '/',
   '/index.html',
-  '/css/styles.css?v=4',
-  '/js/utils.js?v=4',
-  '/js/storage.js?v=4',
-  '/js/speedometer.js?v=4',
-  '/js/map.js?v=4',
-  '/js/tracker.js?v=4',
-  '/js/app.js?v=4',
+  '/css/styles.css?v=5',
+  '/js/utils.js?v=5',
+  '/js/storage.js?v=5',
+  '/js/speedometer.js?v=5',
+  '/js/map.js?v=5',
+  '/js/tracker.js?v=5',
+  '/js/app.js?v=5',
   '/manifest.json',
   '/icons/icon.svg',
   '/icons/icon-192.png',
@@ -112,4 +112,26 @@ self.addEventListener('fetch', (event) => {
       })
     );
   }
+});
+
+// Handle lock-screen / notification shade controls (Pause / Resume / Stop)
+self.addEventListener('notificationclick', (event) => {
+  const action = event.action || 'open';
+  event.notification.close();
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      const target = clients.find((c) => 'focus' in c) || null;
+      if (target) {
+        if (action === 'pause' || action === 'resume' || action === 'stop') {
+          target.postMessage({ type: 'wp-trip-action', action });
+        }
+        return target.focus();
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow('/');
+      }
+      return undefined;
+    })
+  );
 });

@@ -113,6 +113,10 @@
     const pausedTimeVal = $('pausedTimeVal');
     const pointsCountLabel = $('pointsCountLabel');
     const wakeLockToggle = $('wakeLockToggle');
+    const bgNotifyToggle = $('bgNotifyToggle');
+
+    const DEFAULT_TITLE = 'WayPulse — Trip & Route Tracker';
+    let lastNotifyMs = 0;
 
     const controlsIdle = $('controlsIdle');
     const controlsActive = $('controlsActive');
@@ -256,6 +260,74 @@
       altitudeVal.textContent = U.formatAltitude(t.altitudeM, currentUnit);
       accuracyVal.textContent = U.formatAccuracy(t.accuracyM, currentUnit);
       pointsCountLabel.textContent = `${t.pointCount} GPS ${t.pointCount === 1 ? 'pt' : 'pts'}`;
+
+      if (t.state === 'tracking' || t.state === 'paused') {
+        const spdTxt = `${Math.round(spd)} ${U.speedUnitLabel(currentUnit)}`;
+        const dstTxt = `${dist.toFixed(2)} ${U.distUnitLabel(currentUnit)}`;
+        document.title = t.state === 'paused'
+          ? `Paused • ${dstTxt} — WayPulse`
+          : `${spdTxt} • ${dstTxt} — WayPulse`;
+        updateTripNotification(t, false);
+      } else if (document.title !== DEFAULT_TITLE) {
+        document.title = DEFAULT_TITLE;
+      }
+    }
+
+    async function closeTripNotification() {
+      if (!('serviceWorker' in navigator)) return;
+      try {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (!reg) return;
+        const notes = await reg.getNotifications({ tag: 'waypulse-trip' });
+        notes.forEach((n) => n.close());
+      } catch {}
+    }
+
+    async function updateTripNotification(telemetry, force) {
+      if (telemetry.state === 'idle') {
+        lastNotifyMs = 0;
+        closeTripNotification();
+        return;
+      }
+      if (!bgNotifyToggle.checked) return;
+      if (!('Notification' in window) || Notification.permission !== 'granted') return;
+      if (!('serviceWorker' in navigator)) return;
+
+      const now = Date.now();
+      if (!force && now - lastNotifyMs < 12000) return;
+      lastNotifyMs = now;
+
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const spdLbl = U.speedUnitLabel(currentUnit);
+        const dstLbl = U.distUnitLabel(currentUnit);
+        const spd = Math.round(U.mpsToDisplaySpeed(telemetry.currentSpeedMps, currentUnit));
+        const avg = U.mpsToDisplaySpeed(telemetry.avgSpeedMps, currentUnit).toFixed(1);
+        const dst = U.metersToDisplayDistance(telemetry.distanceM, currentUnit).toFixed(2);
+        const dur = U.formatDuration(telemetry.movingMs);
+        const isPaused = telemetry.state === 'paused';
+
+        const title = isPaused
+          ? `WayPulse • Paused (${dst} ${dstLbl})`
+          : `WayPulse • ${spd} ${spdLbl} • ${dst} ${dstLbl}`;
+        const body = `${dur} • Avg ${avg} ${spdLbl} — ${isPaused ? 'Tap Resume to continue' : 'Recording trip'}`;
+
+        await reg.showNotification(title, {
+          body,
+          tag: 'waypulse-trip',
+          icon: '/icons/icon-192.png',
+          badge: '/icons/icon-192.png',
+          silent: true,
+          renotify: false,
+          requireInteraction: false,
+          actions: [
+            { action: isPaused ? 'resume' : 'pause', title: isPaused ? 'Resume' : 'Pause' },
+            { action: 'stop', title: 'Stop' }
+          ]
+        });
+      } catch {
+        // Notification API not supported in this browser context
+      }
     }
 
     // ===== Saved Trip Viewing =====
@@ -455,6 +527,38 @@
       U.showToast(on ? 'Screen will stay awake during trips' : 'Screen auto-lock allowed');
     });
 
+    bgNotifyToggle.checked = Boolean(
+      settings.bgNotify && 'Notification' in window && Notification.permission === 'granted'
+    );
+    bgNotifyToggle.addEventListener('change', async () => {
+      if (!bgNotifyToggle.checked) {
+        Storage.saveSettings({ bgNotify: false });
+        closeTripNotification();
+        U.showToast('Lock-screen alert turned off');
+        return;
+      }
+      if (!('Notification' in window) || !('serviceWorker' in navigator)) {
+        bgNotifyToggle.checked = false;
+        U.showToast('Lock-screen alerts are not supported in this browser');
+        return;
+      }
+      let perm = Notification.permission;
+      if (perm === 'default') {
+        try { perm = await Notification.requestPermission(); } catch { perm = 'denied'; }
+      }
+      if (perm !== 'granted') {
+        bgNotifyToggle.checked = false;
+        Storage.saveSettings({ bgNotify: false });
+        U.showToast('Notification permission denied — enable it in browser settings');
+        return;
+      }
+      Storage.saveSettings({ bgNotify: true });
+      U.showToast('Lock-screen alert enabled (silent — won\'t interrupt music)');
+      if (tracker.state !== 'idle') {
+        updateTripNotification(tracker.getTelemetry(), true);
+      }
+    });
+
     // Map controls
     mapLayerBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -518,6 +622,7 @@
       mapCtrl.clearRoute();
       mapCtrl.enableAutoFollow();
       if (tracker.startTrip()) {
+        updateTripNotification(tracker.getTelemetry(), true);
         U.showToast('Trip started — tracking live GPS');
       }
     });
@@ -529,16 +634,19 @@
       mapCtrl.clearRoute();
       mapCtrl.enableAutoFollow();
       tracker.startDemoTrip();
+      updateTripNotification(tracker.getTelemetry(), true);
       U.showToast('Demo simulation started');
     });
 
     pauseResumeBtn.addEventListener('click', () => {
       if (tracker.state === 'tracking') {
         tracker.pauseTrip();
+        updateTripNotification(tracker.getTelemetry(), true);
         U.showToast('Trip paused');
       } else if (tracker.state === 'paused') {
         tracker.resumeTrip();
         mapCtrl.enableAutoFollow();
+        updateTripNotification(tracker.getTelemetry(), true);
         U.showToast('Trip resumed');
       }
     });
@@ -549,12 +657,14 @@
     confirmDiscardBtn.addEventListener('click', () => {
       stopConfirmOverlay.classList.add('hidden');
       tracker.discardTrip();
+      closeTripNotification();
       mapCtrl.clearRoute();
       U.showToast('Trip discarded');
     });
     confirmSaveBtn.addEventListener('click', () => {
       stopConfirmOverlay.classList.add('hidden');
       const completed = tracker.stopTrip();
+      closeTripNotification();
       if (!completed) return;
       Storage.saveTrip(completed);
       renderHistory();
@@ -870,12 +980,39 @@
       }
     });
 
-    // Re-acquire Wake Lock if user switches back to tab mid-trip
+    // Save snapshot immediately when backgrounded/locked; recover GPS & Wake Lock on return
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && tracker.state === 'tracking') {
-        tracker.setKeepScreenAwake(wakeLockToggle.checked);
+      if (document.visibilityState === 'hidden') {
+        if (tracker.state !== 'idle') {
+          tracker.persistNow();
+          updateTripNotification(tracker.getTelemetry(), true);
+        }
+      } else if (document.visibilityState === 'visible') {
+        tracker.onAppResume();
       }
     });
+    window.addEventListener('pagehide', () => {
+      if (tracker.state !== 'idle') {
+        tracker.persistNow();
+      }
+    });
+
+    // Listen for Pause / Resume / Stop clicks from the lock-screen notification
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', (event) => {
+        const msg = event.data;
+        if (!msg || msg.type !== 'wp-trip-action') return;
+        if (msg.action === 'pause' && tracker.state === 'tracking') {
+          tracker.pauseTrip();
+          updateTripNotification(tracker.getTelemetry(), true);
+        } else if (msg.action === 'resume' && tracker.state === 'paused') {
+          tracker.resumeTrip();
+          updateTripNotification(tracker.getTelemetry(), true);
+        } else if (msg.action === 'stop' && tracker.state !== 'idle') {
+          openStopConfirm();
+        }
+      });
+    }
 
     // ===== Boot Sequence =====
     applyTheme(currentTheme);
