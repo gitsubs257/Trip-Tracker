@@ -37,7 +37,7 @@
     constructor(mountEl) {
       this.mount = mountEl;
       this.unit = 'kmh';
-      this.maxScale = 120; // Auto-expands if user drives faster
+      this.maxScale = 180; // Auto-expands if user drives faster
       this.currentValue = 0;
       this.targetValue = 0;
       this.maxSpeed = 0;
@@ -49,17 +49,15 @@
     }
 
     _getDefaultMax(unit) {
-      return unit === 'mph' ? 80 : 120;
+      return unit === 'mph' ? 120 : 180;
     }
 
     _computeScale(speed, maxSpeed) {
       const peak = Math.max(speed, maxSpeed);
       if (this.unit === 'mph') {
-        if (peak <= 75) return 80;
         if (peak <= 115) return 120;
         return 160;
       }
-      if (peak <= 110) return 120;
       if (peak <= 170) return 180;
       return 240;
     }
