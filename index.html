@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#FFFFFF" id="metaThemeColor" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="description" content="Mobile-first GPS trip and route tracker with live speedometer, average speed, pause/stop controls, live maps, and trip history." />
+  <title>WayPulse — Trip &amp; Route Tracker</title>
+
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="manifest" href="./manifest.json" />
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Leaflet Maps -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
+
+  <!-- App Styles -->
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div class="app-shell" id="appShell" data-state="idle" data-sheet="default">
+
+    <!-- ===== Top Status Header (mobile floating / desktop sidebar header) ===== -->
+    <header class="topbar" role="banner">
+      <div class="topbar-brand">
+        <div class="brand-logo" aria-hidden="true">
+          <img src="./icons/icon.svg" alt="" width="28" height="28" />
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">WayPulse</span>
+          <span class="trip-status-pill" id="statusPill" data-state="idle">
+            <span class="status-dot"></span>
+            <span id="statusPillText">Ready</span>
+          </span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button class="gps-badge" id="gpsBadge" type="button" title="GPS Signal Status" aria-label="GPS Signal Status">
+          <span class="gps-bars" aria-hidden="true">
+            <i></i><i></i><i></i>
+          </span>
+          <span class="gps-label" id="gpsLabel">GPS</span>
+        </button>
+
+        <button class="chip-btn" id="unitToggleBtn" type="button" title="Toggle km/h or mph" aria-label="Toggle speed unit">
+          <span id="unitLabel">km/h</span>
+        </button>
+
+        <button class="icon-btn" id="themeToggleBtn" type="button" title="Toggle light/dark mode" aria-label="Toggle dark mode">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+
+        <button class="icon-btn" id="historyOpenBtn" type="button" title="Trip History" aria-label="Open Trip History">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+            <path d="M3 3v5h5"></path>
+            <path d="M12 7v5l3 2"></path>
+          </svg>
+          <span class="badge-count hidden" id="historyCountBadge">0</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ===== Recovery Banner (if an unfinished trip exists) ===== -->
+    <div class="recovery-banner hidden" id="recoveryBanner" role="alert">
+      <div class="recovery-info">
+        <strong>Unfinished trip found</strong>
+        <span id="recoveryDetails">0.0 km • 00:00</span>
+      </div>
+      <div class="recovery-actions">
+        <button class="btn-sm btn-primary" id="recoverResumeBtn" type="button">Resume</button>
+        <button class="btn-sm btn-ghost" id="recoverDiscardBtn" type="button">Discard</button>
+      </div>
+    </div>
+
+    <!-- ===== Map Stage ===== -->
+    <main class="map-stage" aria-label="Live Route Map">
+      <div id="map" class="map-canvas"></div>
+
+      <!-- Demo mode banner floating cleanly over map -->
+      <div class="demo-banner hidden" id="demoBanner">
+        <span class="demo-dot"></span>
+        <span>Demo Simulation Active</span>
+      </div>
+
+      <!-- Live mini speed chip shown only when mobile sheet is collapsed -->
+      <button class="collapsed-speed-chip" id="collapsedSpeedChip" type="button" aria-label="Expand speedometer dashboard">
+        <span class="mono-num" id="collapsedSpeedValue">0</span>
+        <span class="collapsed-unit" id="collapsedSpeedUnit">km/h</span>
+      </button>
+
+      <!-- Floating Map Controls -->
+      <div class="map-controls" role="group" aria-label="Map controls">
+        <button class="map-fab" id="mapLayerBtn" type="button" title="Switch map style" aria-label="Switch map style">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+            <polyline points="2 17 12 22 22 17"></polyline>
+            <polyline points="2 12 12 17 22 12"></polyline>
+          </svg>
+        </button>
+
+        <button class="map-fab" id="fitRouteBtn" type="button" title="Fit route in view" aria-label="Fit entire route in view">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 3 21 3 21 9"></polyline>
+            <polyline points="9 21 3 21 3 15"></polyline>
+            <line x1="21" y1="3" x2="14" y2="10"></line>
+            <line x1="3" y1="21" x2="10" y2="14"></line>
+          </svg>
+        </button>
+
+        <button class="map-fab active" id="recenterBtn" type="button" title="Auto-follow current location" aria-label="Center on current location">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <circle cx="12" cy="12" r="8"></circle>
+            <line x1="12" y1="2" x2="12" y2="4"></line>
+            <line x1="12" y1="20" x2="12" y2="22"></line>
+            <line x1="2" y1="12" x2="4" y2="12"></line>
+            <line x1="20" y1="12" x2="22" y2="12"></line>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Map Style Popover -->
+      <div class="layer-popover hidden" id="layerPopover" role="menu" aria-label="Map Styles">
+        <button type="button" class="layer-option active" data-style="voyager">
+          <span class="layer-swatch swatch-voyager"></span>
+          <span>Standard</span>
+        </button>
+        <button type="button" class="layer-option" data-style="light">
+          <span class="layer-swatch swatch-light"></span>
+          <span>Clean Light</span>
+        </button>
+        <button type="button" class="layer-option" data-style="dark">
+          <span class="layer-swatch swatch-dark"></span>
+          <span>Night Dark</span>
+        </button>
+        <button type="button" class="layer-option" data-style="osm">
+          <span class="layer-swatch swatch-osm"></span>
+          <span>Street Map</span>
+        </button>
+      </div>
+
+      <!-- Re-center floating pill when user manually pans away -->
+      <button class="recenter-pill hidden" id="recenterPill" type="button">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="3 11 22 2 13 21 11 13 3 11"></polygon>
+        </svg>
+        Re-center
+      </button>
+
+      <!-- Route viewing banner (when inspecting a saved trip on main map) -->
+      <div class="viewing-trip-banner hidden" id="viewingTripBanner">
+        <div class="viewing-trip-text">
+          <span class="viewing-label">Viewing Saved Trip</span>
+          <strong id="viewingTripTitle">Morning Drive</strong>
+        </div>
+        <button class="btn-sm btn-secondary" id="exitViewingTripBtn" type="button">Close</button>
+      </div>
+    </main>
+
+    <!-- ===== Telemetry Panel / Mobile Bottom Sheet ===== -->
+    <aside class="cockpit-panel" id="cockpitPanel" aria-label="Trip Dashboard and Controls">
+      <!-- Drag / Toggle Handle (mobile only) -->
+      <div class="sheet-handle-bar" id="sheetHandleBar">
+        <button class="sheet-handle-btn" id="sheetToggleBtn" type="button" aria-label="Expand or collapse dashboard">
+          <span class="sheet-grip"></span>
+        </button>
+        <div class="sheet-size-toggles" aria-label="Dashboard size">
+          <button type="button" class="sheet-mini-btn" id="sheetCollapseBtn" title="Show full map" aria-label="Minimize dashboard">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+          <button type="button" class="sheet-mini-btn" id="sheetExpandBtn" title="Full speedometer mode" aria-label="Expand dashboard">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="18 15 12 9 6 15"></polyline>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="cockpit-scroll">
+        <!-- Speedometer + Primary Metrics Cluster -->
+        <section class="hero-metrics">
+          <div class="speedometer-wrap" id="speedometerMount" aria-label="Live speedometer">
+            <!-- Rendered by js/speedometer.js -->
+          </div>
+
+          <div class="primary-stats">
+            <div class="stat-card stat-highlight">
+              <span class="stat-label">Avg Speed</span>
+              <div class="stat-value-row">
+                <span class="stat-value mono-num" id="avgSpeedVal">0.0</span>
+                <span class="stat-unit unit-speed">km/h</span>
+              </div>
+            </div>
+
+            <div class="stat-card">
+              <span class="stat-label">Distance</span>
+              <div class="stat-value-row">
+                <span class="stat-value mono-num" id="distanceVal">0.00</span>
+                <span class="stat-unit unit-dist">km</span>
+              </div>
+            </div>
+
+            <div class="stat-card">
+              <span class="stat-label">Duration</span>
+              <div class="stat-value-row">
+                <span class="stat-value mono-num" id="durationVal">00:00</span>
+              </div>
+            </div>
+
+            <div class="stat-card">
+              <span class="stat-label">Max Speed</span>
+              <div class="stat-value-row">
+                <span class="stat-value mono-num" id="maxSpeedVal">0.0</span>
+                <span class="stat-unit unit-speed">km/h</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Secondary Live Telemetry (shown on desktop + expanded mobile sheet) -->
+        <section class="secondary-stats" aria-label="Detailed telemetry">
+          <div class="detail-pill">
+            <span class="detail-label">Heading</span>
+            <span class="detail-val mono-num" id="headingVal">--</span>
+          </div>
+          <div class="detail-pill">
+            <span class="detail-label">Altitude</span>
+            <span class="detail-val mono-num" id="altitudeVal">--</span>
+          </div>
+          <div class="detail-pill">
+            <span class="detail-label">GPS Accuracy</span>
+            <span class="detail-val mono-num" id="accuracyVal">--</span>
+          </div>
+          <div class="detail-pill">
+            <span class="detail-label">Paused Time</span>
+            <span class="detail-val mono-num" id="pausedTimeVal">00:00</span>
+          </div>
+        </section>
+
+        <!-- Subtle Utility Row (desktop + expanded mobile) -->
+        <div class="utility-row">
+          <label class="toggle-chip" title="Keep mobile screen awake while tracking">
+            <input type="checkbox" id="wakeLockToggle" checked />
+            <span class="toggle-indicator"></span>
+            <span>Keep screen on</span>
+          </label>
+          <span class="points-counter mono-num" id="pointsCountLabel">0 GPS pts</span>
+        </div>
+
+        <!-- Inline Recent Trips preview (Desktop sidebar only) -->
+        <section class="desktop-recent" aria-label="Recent trips">
+          <div class="section-header">
+            <h3>Recent Trips</h3>
+            <button type="button" class="link-btn" id="desktopViewAllBtn">View all</button>
+          </div>
+          <div class="recent-list" id="desktopRecentList"></div>
+        </section>
+      </div>
+
+      <!-- ===== Primary Thumb-Friendly Controls Bar ===== -->
+      <footer class="controls-bar" role="region" aria-label="Trip controls">
+        <!-- IDLE controls -->
+        <div class="controls-group" id="controlsIdle">
+          <button class="ctrl-btn ctrl-start" id="startTripBtn" type="button">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+              <polygon points="6 4 20 12 6 20 6 4"></polygon>
+            </svg>
+            <span>Start Trip</span>
+          </button>
+          <button class="ctrl-btn ctrl-demo" id="demoTripBtn" type="button" title="Test with a simulated live route">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 12h14"></path>
+              <path d="M12 5l7 7-7 7"></path>
+            </svg>
+            <span>Demo</span>
+          </button>
+        </div>
+
+        <!-- TRACKING / PAUSED controls -->
+        <div class="controls-group hidden" id="controlsActive">
+          <button class="ctrl-btn ctrl-pause" id="pauseResumeBtn" type="button">
+            <svg class="icon-pause" viewBox="0 0 24 24" width="21" height="21" fill="currentColor">
+              <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+              <rect x="14" y="4" width="4" height="16" rx="1"></rect>
+            </svg>
+            <svg class="icon-play hidden" viewBox="0 0 24 24" width="21" height="21" fill="currentColor">
+              <polygon points="6 4 20 12 6 20 6 4"></polygon>
+            </svg>
+            <span id="pauseResumeLabel">Pause</span>
+          </button>
+
+          <button class="ctrl-btn ctrl-stop" id="stopTripBtn" type="button">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+              <rect x="5" y="5" width="14" height="14" rx="2.5"></rect>
+            </svg>
+            <span>Stop</span>
+          </button>
+        </div>
+      </footer>
+    </aside>
+
+    <!-- ===== Trip History Drawer ===== -->
+    <div class="overlay hidden" id="historyOverlay">
+      <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="historyDrawerTitle">
+        <div class="drawer-header">
+          <div>
+            <h2 id="historyDrawerTitle">Trip History</h2>
+            <p class="drawer-subtitle" id="historyTotalsSubtitle">0 trips recorded</p>
+            <div class="db-status-row" id="dbStatusRow" data-status="checking">
+              <span class="db-dot"></span>
+              <span id="dbStatusText">Checking sync...</span>
+            </div>
+          </div>
+          <button class="icon-btn" id="historyCloseBtn" type="button" aria-label="Close Trip History">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+        <div class="drawer-body" id="historyList"></div>
+        <div class="drawer-footer">
+          <button class="btn-sm btn-secondary hidden" id="syncCloudBtn" type="button">Sync to Atlas</button>
+          <button class="btn-sm btn-danger-ghost hidden" id="clearHistoryBtn" type="button">Clear all trips</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== Stop Trip Confirmation Modal ===== -->
+    <div class="overlay hidden" id="stopConfirmOverlay">
+      <div class="modal modal-compact" role="dialog" aria-modal="true" aria-labelledby="stopConfirmTitle">
+        <h2 id="stopConfirmTitle">Stop this trip?</h2>
+        <p class="modal-desc">Save your recorded route to history, continue tracking, or discard this trip.</p>
+        <div class="modal-quick-stats">
+          <div><span class="stat-label">Distance</span><strong class="mono-num" id="confirmDist">0.00 km</strong></div>
+          <div><span class="stat-label">Avg Speed</span><strong class="mono-num" id="confirmAvg">0.0 km/h</strong></div>
+          <div><span class="stat-label">Duration</span><strong class="mono-num" id="confirmTime">00:00</strong></div>
+        </div>
+        <div class="modal-actions-stack">
+          <button class="ctrl-btn ctrl-start" id="confirmSaveBtn" type="button">Stop &amp; Save Trip</button>
+          <div class="modal-actions-row">
+            <button class="ctrl-btn btn-secondary" id="confirmKeepBtn" type="button">Keep Tracking</button>
+            <button class="ctrl-btn btn-danger-soft" id="confirmDiscardBtn" type="button">Discard</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== Trip Summary Modal ===== -->
+    <div class="overlay hidden" id="summaryOverlay">
+      <div class="modal modal-summary" role="dialog" aria-modal="true" aria-labelledby="summaryTitle">
+        <div class="modal-header-row">
+          <div>
+            <span class="summary-badge">Trip Complete</span>
+            <h2 id="summaryTitle">Trip Summary</h2>
+          </div>
+          <button class="icon-btn" id="summaryCloseBtn" type="button" aria-label="Close summary">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+
+        <label class="field-group">
+          <span class="field-label">Trip Name</span>
+          <input type="text" id="summaryNameInput" class="text-input" maxlength="60" placeholder="e.g. Morning Commute" />
+        </label>
+
+        <div class="summary-map-box">
+          <div id="summaryMap" class="summary-map-canvas"></div>
+        </div>
+
+        <div class="summary-stats-grid">
+          <div class="sum-stat"><span class="stat-label">Distance</span><strong class="mono-num" id="sumDist">0.00 km</strong></div>
+          <div class="sum-stat"><span class="stat-label">Avg Speed</span><strong class="mono-num" id="sumAvg">0.0 km/h</strong></div>
+          <div class="sum-stat"><span class="stat-label">Max Speed</span><strong class="mono-num" id="sumMax">0.0 km/h</strong></div>
+          <div class="sum-stat"><span class="stat-label">Moving Time</span><strong class="mono-num" id="sumDuration">00:00</strong></div>
+          <div class="sum-stat"><span class="stat-label">Paused Time</span><strong class="mono-num" id="sumPaused">00:00</strong></div>
+          <div class="sum-stat"><span class="stat-label">Recorded Points</span><strong class="mono-num" id="sumPoints">0</strong></div>
+        </div>
+
+        <div class="modal-actions-row">
+          <button class="ctrl-btn btn-secondary" id="summaryExportGpxBtn" type="button">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            Export GPX
+          </button>
+          <button class="ctrl-btn btn-secondary" id="summaryExportJsonBtn" type="button">JSON</button>
+          <button class="ctrl-btn ctrl-start" id="summaryDoneBtn" type="button">Done</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== Toast Notification Container ===== -->
+    <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+  </div>
+
+  <!-- App Modules -->
+  <script src="./js/utils.js" defer></script>
+  <script src="./js/storage.js" defer></script>
+  <script src="./js/speedometer.js" defer></script>
+  <script src="./js/map.js" defer></script>
+  <script src="./js/tracker.js" defer></script>
+  <script src="./js/app.js" defer></script>
+</body>
+</html>
