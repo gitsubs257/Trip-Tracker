@@ -187,9 +187,12 @@
 
     _drawTicks() {
       this.ticksGroup.innerHTML = '';
-      const majorCount = 6;
+      const majorCount = this.maxScale % 20 === 0 && this.maxScale <= 180
+        ? this.maxScale / 20
+        : 6;
       const minorPerMajor = 2;
       const total = majorCount * minorPerMajor;
+      const labelFontSize = majorCount > 7 ? '9.5' : '10.5';
 
       for (let i = 0; i <= total; i++) {
         const isMajor = i % minorPerMajor === 0;
@@ -213,11 +216,11 @@
           const labelPos = polarToXY(CX, CY, R - 34, deg);
           const lbl = createSvgEl('text', {
             x: labelPos.x.toFixed(1),
-            y: (labelPos.y + 4).toFixed(1),
+            y: (labelPos.y + 3.5).toFixed(1),
             'text-anchor': 'middle',
             fill: 'var(--text-muted)',
             'font-family': 'var(--font-mono)',
-            'font-size': '10.5',
+            'font-size': labelFontSize,
             'font-weight': '600'
           });
           lbl.textContent = Math.round(ratio * this.maxScale);
