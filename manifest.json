@@ -1,18 +1,55 @@
 {
   "name": "WayPulse — Trip & Route Tracker",
   "short_name": "WayPulse",
-  "description": "Mobile-first GPS trip and route tracker with live speedometer, average speed, pause/stop controls, maps, and GPX export.",
-  "start_url": "./index.html",
+  "description": "Mobile-first GPS trip and route tracker with live speedometer, average speed, cloud account sync, maps, and GPX export.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#0F172A",
-  "theme_color": "#10B981",
+  "theme_color": "#0F172A",
+  "categories": ["navigation", "travel", "utilities"],
   "icons": [
     {
-      "src": "./icons/icon.svg",
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Start Trip",
+      "short_name": "Start",
+      "description": "Launch WayPulse and begin recording a new GPS trip",
+      "url": "/?action=start",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Trip History",
+      "short_name": "History",
+      "description": "View your synced trips across devices",
+      "url": "/?action=history",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
     }
   ]
 }

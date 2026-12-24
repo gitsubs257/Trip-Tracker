@@ -7,15 +7,21 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="description" content="Mobile-first GPS trip and route tracker with live speedometer, average speed, pause/stop controls, live maps, and trip history." />
+  <meta name="apple-mobile-web-app-title" content="WayPulse" />
+  <meta name="description" content="Mobile-first GPS trip and route tracker with live speedometer, average speed, cloud account sync, live maps, and trip history." />
   <title>WayPulse — Trip &amp; Route Tracker</title>
 
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
   <link rel="manifest" href="./manifest.json" />
 
-  <!-- Fonts -->
+  <!-- Preconnect & DNS Prefetch for fast map + font loading -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="preconnect" href="https://unpkg.com" crossorigin />
+  <link rel="dns-prefetch" href="https://basemaps.cartocdn.com" />
+  <link rel="dns-prefetch" href="https://tile.openstreetmap.org" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
 
   <!-- Leaflet Maps -->
@@ -23,7 +29,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
 
   <!-- App Styles -->
-  <link rel="stylesheet" href="./css/styles.css" />
+  <link rel="stylesheet" href="./css/styles.css?v=4" />
 </head>
 <body>
   <div class="app-shell" id="appShell" data-state="idle" data-sheet="default">
@@ -72,6 +78,14 @@
             <path d="M12 7v5l3 2"></path>
           </svg>
           <span class="badge-count hidden" id="historyCountBadge">0</span>
+        </button>
+
+        <button class="icon-btn account-btn" id="accountOpenBtn" type="button" title="Account & Sync" aria-label="Sign in or manage account">
+          <svg class="account-icon-guest" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+            <circle cx="12" cy="7" r="4"></circle>
+          </svg>
+          <span class="account-avatar hidden" id="accountAvatar"></span>
         </button>
       </div>
     </header>
@@ -336,9 +350,16 @@
             </svg>
           </button>
         </div>
+        <div class="history-auth-banner hidden" id="historyAuthBanner">
+          <div>
+            <strong>Sync across all devices</strong>
+            <span>Sign in to back up &amp; view your trip history anywhere.</span>
+          </div>
+          <button class="btn-sm btn-primary" id="historySignInBtn" type="button">Sign In</button>
+        </div>
         <div class="drawer-body" id="historyList"></div>
         <div class="drawer-footer">
-          <button class="btn-sm btn-secondary hidden" id="syncCloudBtn" type="button">Sync to Atlas</button>
+          <button class="btn-sm btn-secondary hidden" id="syncCloudBtn" type="button">Sync now</button>
           <button class="btn-sm btn-danger-ghost hidden" id="clearHistoryBtn" type="button">Clear all trips</button>
         </div>
       </div>
@@ -413,16 +434,110 @@
       </div>
     </div>
 
+    <!-- ===== Account & Auth Modal ===== -->
+    <div class="overlay hidden" id="authOverlay">
+      <div class="modal modal-auth" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+        <div class="modal-header-row">
+          <div>
+            <span class="summary-badge" id="authBadge">Cloud Sync</span>
+            <h2 id="authModalTitle">Sign in to WayPulse</h2>
+          </div>
+          <button class="icon-btn" id="authCloseBtn" type="button" aria-label="Close account dialog">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+
+        <!-- Logged-out View -->
+        <div id="authGuestView">
+          <p class="modal-desc">Save your trips securely and check your full history from any phone, tablet, or desktop.</p>
+
+          <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
+            <button type="button" class="auth-tab active" id="authTabLogin" role="tab" aria-selected="true">Sign In</button>
+            <button type="button" class="auth-tab" id="authTabRegister" role="tab" aria-selected="false">Create Account</button>
+          </div>
+
+          <form id="authForm" novalidate>
+            <label class="field-group hidden" id="authNameGroup">
+              <span class="field-label">Full Name</span>
+              <input type="text" id="authNameInput" class="text-input" autocomplete="name" maxlength="60" placeholder="e.g. Alex Rivera" />
+            </label>
+
+            <label class="field-group">
+              <span class="field-label">Email Address</span>
+              <input type="email" id="authEmailInput" class="text-input" autocomplete="email" inputmode="email" required placeholder="you@example.com" />
+            </label>
+
+            <label class="field-group">
+              <span class="field-label">Password</span>
+              <div class="password-field">
+                <input type="password" id="authPasswordInput" class="text-input" autocomplete="current-password" minlength="6" maxlength="128" required placeholder="At least 6 characters" />
+                <button type="button" class="pw-toggle-btn" id="authPwToggleBtn" aria-label="Show password">Show</button>
+              </div>
+            </label>
+
+            <div class="auth-error hidden" id="authErrorBox" role="alert"></div>
+
+            <button type="submit" class="ctrl-btn ctrl-start auth-submit-btn" id="authSubmitBtn">Sign In</button>
+          </form>
+
+          <button type="button" class="pwa-install-btn hidden" id="authInstallBtnGuest">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span>Install WayPulse App</span>
+          </button>
+        </div>
+
+        <!-- Logged-in Profile View -->
+        <div id="authProfileView" class="hidden">
+          <div class="profile-card">
+            <div class="profile-avatar-lg" id="profileAvatarLg">WP</div>
+            <div class="profile-info">
+              <strong id="profileName">WayPulse User</strong>
+              <span id="profileEmail">user@example.com</span>
+            </div>
+          </div>
+
+          <div class="modal-quick-stats profile-stats">
+            <div><span class="stat-label">Trips</span><strong class="mono-num" id="profileTripCount">0</strong></div>
+            <div><span class="stat-label">Distance</span><strong class="mono-num" id="profileDistTotal">0.0 km</strong></div>
+            <div><span class="stat-label">Status</span><strong class="profile-sync-ok" id="profileSyncLabel">Synced</strong></div>
+          </div>
+
+          <div class="modal-actions-stack">
+            <button type="button" class="ctrl-btn btn-secondary" id="profileViewHistoryBtn">View Trip History</button>
+            <button type="button" class="pwa-install-btn hidden" id="authInstallBtnUser">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span>Install WayPulse App</span>
+            </button>
+            <div class="modal-actions-row">
+              <button type="button" class="ctrl-btn btn-secondary" id="profileSyncNowBtn">Sync Now</button>
+              <button type="button" class="ctrl-btn btn-danger-soft" id="profileSignOutBtn">Sign Out</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- ===== Toast Notification Container ===== -->
     <div class="toast-container" id="toastContainer" aria-live="polite"></div>
   </div>
 
   <!-- App Modules -->
-  <script src="./js/utils.js" defer></script>
-  <script src="./js/storage.js" defer></script>
-  <script src="./js/speedometer.js" defer></script>
-  <script src="./js/map.js" defer></script>
-  <script src="./js/tracker.js" defer></script>
-  <script src="./js/app.js" defer></script>
+  <script src="./js/utils.js?v=4" defer></script>
+  <script src="./js/storage.js?v=4" defer></script>
+  <script src="./js/speedometer.js?v=4" defer></script>
+  <script src="./js/map.js?v=4" defer></script>
+  <script src="./js/tracker.js?v=4" defer></script>
+  <script src="./js/app.js?v=4" defer></script>
 </body>
 </html>

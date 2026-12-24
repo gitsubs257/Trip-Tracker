@@ -38,8 +38,45 @@
     const dbStatusRow = $('dbStatusRow');
     const dbStatusText = $('dbStatusText');
     const syncCloudBtn = $('syncCloudBtn');
+    const historyAuthBanner = $('historyAuthBanner');
+    const historySignInBtn = $('historySignInBtn');
     const desktopRecentList = $('desktopRecentList');
     const desktopViewAllBtn = $('desktopViewAllBtn');
+
+    // Account & Auth Modal references
+    const accountOpenBtn = $('accountOpenBtn');
+    const accountAvatar = $('accountAvatar');
+    const accountGuestIcon = accountOpenBtn.querySelector('.account-icon-guest');
+    const authOverlay = $('authOverlay');
+    const authCloseBtn = $('authCloseBtn');
+    const authBadge = $('authBadge');
+    const authModalTitle = $('authModalTitle');
+    const authGuestView = $('authGuestView');
+    const authProfileView = $('authProfileView');
+    const authTabLogin = $('authTabLogin');
+    const authTabRegister = $('authTabRegister');
+    const authForm = $('authForm');
+    const authNameGroup = $('authNameGroup');
+    const authNameInput = $('authNameInput');
+    const authEmailInput = $('authEmailInput');
+    const authPasswordInput = $('authPasswordInput');
+    const authPwToggleBtn = $('authPwToggleBtn');
+    const authErrorBox = $('authErrorBox');
+    const authSubmitBtn = $('authSubmitBtn');
+    const authInstallBtnGuest = $('authInstallBtnGuest');
+    const authInstallBtnUser = $('authInstallBtnUser');
+    const profileAvatarLg = $('profileAvatarLg');
+    const profileName = $('profileName');
+    const profileEmail = $('profileEmail');
+    const profileTripCount = $('profileTripCount');
+    const profileDistTotal = $('profileDistTotal');
+    const profileSyncLabel = $('profileSyncLabel');
+    const profileViewHistoryBtn = $('profileViewHistoryBtn');
+    const profileSyncNowBtn = $('profileSyncNowBtn');
+    const profileSignOutBtn = $('profileSignOutBtn');
+
+    let authMode = 'login'; // 'login' | 'register'
+    let deferredInstallPrompt = null;
 
     const demoBanner = $('demoBanner');
     const collapsedSpeedChip = $('collapsedSpeedChip');
@@ -235,13 +272,22 @@
       }
     }
 
-    function viewTripOnMap(trip) {
+    async function viewTripOnMap(trip) {
       if (!trip) return;
-      viewingSavedTrip = trip;
-      viewingTripTitle.textContent = trip.name || 'Saved Trip';
+      let fullTrip = trip;
+      if (!Array.isArray(fullTrip.segments)) {
+        U.showToast('Loading route...', 1600);
+        fullTrip = await Storage.ensureTripDetails(trip.id);
+      }
+      if (!fullTrip || !Array.isArray(fullTrip.segments)) {
+        U.showToast('Could not load route details offline');
+        return;
+      }
+      viewingSavedTrip = fullTrip;
+      viewingTripTitle.textContent = fullTrip.name || 'Saved Trip';
       viewingTripBanner.classList.remove('hidden');
       historyOverlay.classList.add('hidden');
-      mapCtrl.renderRoute(trip.segments || [], { showEndMarker: true, fit: true });
+      mapCtrl.renderRoute(fullTrip.segments || [], { showEndMarker: true, fit: true });
       if (window.innerWidth < 900) {
         setSheetState('collapsed');
       }
@@ -543,9 +589,107 @@
       U.showToast('JSON file exported');
     });
 
+    // ===== Auth & Profile UI Helpers =====
+    function getInitials(name, email) {
+      const src = (name || email || 'WP').trim();
+      const parts = src.split(/\s+/).filter(Boolean);
+      if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+      return src.slice(0, 2).toUpperCase();
+    }
+
+    function setAuthMode(mode) {
+      authMode = mode === 'register' ? 'register' : 'login';
+      const isReg = authMode === 'register';
+      authTabLogin.classList.toggle('active', !isReg);
+      authTabLogin.setAttribute('aria-selected', String(!isReg));
+      authTabRegister.classList.toggle('active', isReg);
+      authTabRegister.setAttribute('aria-selected', String(isReg));
+      authNameGroup.classList.toggle('hidden', !isReg);
+      authNameInput.required = isReg;
+      authPasswordInput.autocomplete = isReg ? 'new-password' : 'current-password';
+      authSubmitBtn.textContent = isReg ? 'Create Account' : 'Sign In';
+      authModalTitle.textContent = isReg ? 'Create your account' : 'Sign in to WayPulse';
+      authErrorBox.classList.add('hidden');
+      authErrorBox.textContent = '';
+    }
+
+    function updateProfileStats() {
+      const user = Storage.getUser();
+      const trips = Storage.getTrips();
+      const totalDistM = trips.reduce((s, t) => s + (t.distanceM || 0), 0);
+      profileTripCount.textContent = String(trips.length);
+      profileDistTotal.textContent = `${U.metersToDisplayDistance(totalDistM, currentUnit).toFixed(1)} ${U.distUnitLabel(currentUnit)}`;
+      const cloud = Storage.getCloudStatus();
+      profileSyncLabel.textContent = cloud.connected && user ? 'Synced' : 'Local';
+      profileSyncLabel.classList.toggle('profile-sync-ok', Boolean(cloud.connected && user));
+    }
+
+    function renderAccountState(user) {
+      const signedIn = Boolean(user);
+      accountOpenBtn.classList.toggle('is-signed-in', signedIn);
+      accountGuestIcon.classList.toggle('hidden', signedIn);
+      accountAvatar.classList.toggle('hidden', !signedIn);
+      authGuestView.classList.toggle('hidden', signedIn);
+      authProfileView.classList.toggle('hidden', !signedIn);
+
+      if (signedIn) {
+        const initials = getInitials(user.name, user.email);
+        accountAvatar.textContent = initials;
+        accountOpenBtn.title = `${user.name} (${user.email})`;
+        profileAvatarLg.textContent = initials;
+        profileName.textContent = user.name || 'WayPulse User';
+        profileEmail.textContent = user.email || '';
+        authBadge.textContent = 'Account';
+        authModalTitle.textContent = 'Your Account';
+        updateProfileStats();
+      } else {
+        accountOpenBtn.title = 'Sign in to sync across devices';
+        authBadge.textContent = 'Cloud Sync';
+        setAuthMode(authMode);
+      }
+
+      const cloud = Storage.getCloudStatus();
+      historyAuthBanner.classList.toggle('hidden', signedIn || cloud.status === 'unconfigured');
+      syncCloudBtn.classList.toggle('hidden', !(signedIn && cloud.connected && Storage.getTrips().length > 0));
+    }
+
+    function openAuthModal(mode) {
+      if (mode) setAuthMode(mode);
+      renderAccountState(Storage.getUser());
+      authErrorBox.classList.add('hidden');
+      authOverlay.classList.remove('hidden');
+      if (!Storage.getUser()) {
+        setTimeout(() => (authMode === 'register' ? authNameInput : authEmailInput).focus(), 80);
+      }
+    }
+
+    function closeAuthModal() {
+      authOverlay.classList.add('hidden');
+    }
+
+    function updateInstallButtons() {
+      const show = Boolean(deferredInstallPrompt);
+      authInstallBtnGuest.classList.toggle('hidden', !show);
+      authInstallBtnUser.classList.toggle('hidden', !show);
+    }
+
+    async function promptPwaInstall() {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      try {
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice && choice.outcome === 'accepted') {
+          U.showToast('WayPulse installed!');
+        }
+      } catch {}
+      deferredInstallPrompt = null;
+      updateInstallButtons();
+    }
+
     // History Drawer actions
     const openHistory = () => {
       renderHistory();
+      renderAccountState(Storage.getUser());
       historyOverlay.classList.remove('hidden');
     };
     historyOpenBtn.addEventListener('click', openHistory);
@@ -554,8 +698,99 @@
     historyOverlay.addEventListener('click', (e) => {
       if (e.target === historyOverlay) historyOverlay.classList.add('hidden');
     });
+    historySignInBtn.addEventListener('click', () => {
+      historyOverlay.classList.add('hidden');
+      openAuthModal('login');
+    });
 
-    historyList.addEventListener('click', (e) => {
+    // Account & Auth Modal actions
+    accountOpenBtn.addEventListener('click', () => openAuthModal());
+    authCloseBtn.addEventListener('click', closeAuthModal);
+    authOverlay.addEventListener('click', (e) => {
+      if (e.target === authOverlay) closeAuthModal();
+    });
+    authTabLogin.addEventListener('click', () => setAuthMode('login'));
+    authTabRegister.addEventListener('click', () => setAuthMode('register'));
+    authPwToggleBtn.addEventListener('click', () => {
+      const isHidden = authPasswordInput.type === 'password';
+      authPasswordInput.type = isHidden ? 'text' : 'password';
+      authPwToggleBtn.textContent = isHidden ? 'Hide' : 'Show';
+    });
+
+    authForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      authErrorBox.classList.add('hidden');
+      const name = authNameInput.value.trim();
+      const email = authEmailInput.value.trim();
+      const password = authPasswordInput.value;
+
+      if (authMode === 'register' && name.length < 2) {
+        authErrorBox.textContent = 'Please enter your name (at least 2 characters).';
+        authErrorBox.classList.remove('hidden');
+        return;
+      }
+      if (!email || !password) {
+        authErrorBox.textContent = 'Please enter your email and password.';
+        authErrorBox.classList.remove('hidden');
+        return;
+      }
+
+      authSubmitBtn.disabled = true;
+      authSubmitBtn.textContent = authMode === 'register' ? 'Creating...' : 'Signing in...';
+
+      const result = authMode === 'register'
+        ? await Storage.register({ name, email, password })
+        : await Storage.login({ email, password });
+
+      authSubmitBtn.disabled = false;
+      authSubmitBtn.textContent = authMode === 'register' ? 'Create Account' : 'Sign In';
+
+      if (!result.ok) {
+        authErrorBox.textContent = result.error || 'Authentication failed.';
+        authErrorBox.classList.remove('hidden');
+        return;
+      }
+
+      authPasswordInput.value = '';
+      renderHistory();
+      renderAccountState(result.user);
+      closeAuthModal();
+
+      if (result.guestSynced > 0) {
+        U.showToast(`Signed in & synced ${result.guestSynced} local ${result.guestSynced === 1 ? 'trip' : 'trips'}!`);
+      } else {
+        U.showToast(`Welcome${result.user.name ? ', ' + result.user.name : ''}!`);
+      }
+    });
+
+    profileViewHistoryBtn.addEventListener('click', () => {
+      closeAuthModal();
+      openHistory();
+    });
+
+    profileSyncNowBtn.addEventListener('click', async () => {
+      profileSyncNowBtn.disabled = true;
+      await Storage.syncPendingTrips();
+      await Storage.loadTripsFromCloud();
+      profileSyncNowBtn.disabled = false;
+      renderHistory();
+      updateProfileStats();
+      U.showToast('Trip history refreshed from cloud');
+    });
+
+    profileSignOutBtn.addEventListener('click', async () => {
+      await Storage.logout();
+      exitViewingSavedTrip();
+      renderHistory();
+      renderAccountState(null);
+      closeAuthModal();
+      U.showToast('Signed out');
+    });
+
+    authInstallBtnGuest.addEventListener('click', promptPwaInstall);
+    authInstallBtnUser.addEventListener('click', promptPwaInstall);
+
+    historyList.addEventListener('click', async (e) => {
       const btn = e.target.closest('button[data-action]');
       if (!btn) return;
       const card = btn.closest('.trip-card');
@@ -565,30 +800,40 @@
 
       const action = btn.dataset.action;
       if (action === 'view') {
-        viewTripOnMap(trip);
+        await viewTripOnMap(trip);
       } else if (action === 'gpx') {
-        U.downloadFile(`${U.sanitizeFilename(trip.name)}.gpx`, U.tripToGpx(trip), 'application/gpx+xml');
+        const fullTrip = Array.isArray(trip.segments) ? trip : await Storage.ensureTripDetails(trip.id);
+        if (!fullTrip || !Array.isArray(fullTrip.segments)) {
+          U.showToast('Could not load route points for export');
+          return;
+        }
+        U.downloadFile(`${U.sanitizeFilename(fullTrip.name)}.gpx`, U.tripToGpx(fullTrip), 'application/gpx+xml');
         U.showToast('GPX file exported');
       } else if (action === 'delete') {
         Storage.deleteTrip(trip.id);
         if (viewingSavedTrip?.id === trip.id) exitViewingSavedTrip();
         renderHistory();
+        updateProfileStats();
         U.showToast('Trip removed');
       }
     });
 
-    desktopRecentList.addEventListener('click', (e) => {
+    desktopRecentList.addEventListener('click', async (e) => {
       const item = e.target.closest('.recent-item');
       if (!item) return;
       const trip = Storage.getTrips().find((t) => t.id === item.dataset.id);
-      if (trip) viewTripOnMap(trip);
+      if (trip) await viewTripOnMap(trip);
     });
 
     clearHistoryBtn.addEventListener('click', () => {
-      if (window.confirm('Delete all saved trips from this device?')) {
+      const scopeMsg = Storage.getUser()
+        ? 'Delete all saved trips from your account?'
+        : 'Delete all saved trips from this device?';
+      if (window.confirm(scopeMsg)) {
         Storage.clearTrips();
         exitViewingSavedTrip();
         renderHistory();
+        updateProfileStats();
         U.showToast('Trip history cleared');
       }
     });
@@ -615,6 +860,7 @@
         layerPopover.classList.add('hidden');
         historyOverlay.classList.add('hidden');
         stopConfirmOverlay.classList.add('hidden');
+        closeAuthModal();
         if (!summaryOverlay.classList.contains('hidden')) closeSummaryModal();
       } else if (e.code === 'Space' && tracker.state !== 'idle') {
         e.preventDefault();
@@ -638,31 +884,68 @@
     renderHistory();
 
     // Cloud sync status indicator & manual sync
-    Storage.onCloudStatusChange(({ connected, status, message }) => {
+    Storage.onCloudStatusChange(({ connected, status, message, user }) => {
       dbStatusRow.dataset.status = status;
       dbStatusText.textContent = message;
-      syncCloudBtn.classList.toggle('hidden', !connected || Storage.getTrips().length === 0);
+      historyAuthBanner.classList.toggle('hidden', Boolean(user) || status === 'unconfigured');
+      syncCloudBtn.classList.toggle('hidden', !(connected && user && Storage.getTrips().length > 0));
+    });
+
+    Storage.onAuthChange((user) => {
+      renderAccountState(user);
     });
 
     syncCloudBtn.addEventListener('click', async () => {
       syncCloudBtn.disabled = true;
+      await Storage.syncPendingTrips();
       const result = await Storage.syncLocalTripsToCloud();
+      await Storage.loadTripsFromCloud();
       syncCloudBtn.disabled = false;
+      renderHistory();
       if (result.ok) {
         U.showToast(result.synced > 0
-          ? `Synced ${result.synced} local ${result.synced === 1 ? 'trip' : 'trips'} to MongoDB Atlas`
-          : 'All trips already synced with Atlas');
+          ? `Synced ${result.synced} ${result.synced === 1 ? 'trip' : 'trips'} to your account`
+          : 'All trips are up to date');
       } else {
-        U.showToast('Sync failed — check server connection');
+        U.showToast('Sync failed — check your connection');
       }
     });
 
-    // Load latest trips from MongoDB Atlas (if connected)
+    // Auto-sync when device reconnects to the internet
+    window.addEventListener('online', () => {
+      Storage.loadTripsFromCloud().then(() => {
+        renderHistory();
+        renderAccountState(Storage.getUser());
+      });
+    });
+
+    // Load session & latest trips from MongoDB Atlas (if signed in)
     Storage.loadTripsFromCloud().then(() => {
       renderHistory();
-      const cloud = Storage.getCloudStatus();
-      syncCloudBtn.classList.toggle('hidden', !cloud.connected || Storage.getTrips().length === 0);
+      renderAccountState(Storage.getUser());
     });
+
+    // PWA install prompt support
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      updateInstallButtons();
+    });
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      updateInstallButtons();
+      U.showToast('WayPulse added to your home screen!');
+    });
+
+    // Handle PWA shortcut launch actions (?action=start | ?action=history)
+    try {
+      const action = new URLSearchParams(location.search).get('action');
+      if (action === 'history') {
+        setTimeout(openHistory, 180);
+      } else if (action === 'start') {
+        setTimeout(() => startTripBtn.click(), 350);
+      }
+    } catch {}
 
     // Check for unfinished active trip to recover
     const savedActive = Storage.getActiveTrip();

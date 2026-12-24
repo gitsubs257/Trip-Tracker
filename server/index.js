@@ -4,22 +4,39 @@ require('dotenv').config();
 
 const path = require('path');
 const dns = require('dns');
+const crypto = require('crypto');
 const express = require('express');
 const { MongoClient } = require('mongodb');
 
 const PORT = Number(process.env.PORT) || 3000;
 const MONGODB_URI = (process.env.MONGODB_URI || '').trim();
 const MONGODB_DB = (process.env.MONGODB_DB || 'waypulse').trim();
-const COLLECTION = 'trips';
+const TRIPS_COLLECTION = 'trips';
+const USERS_COLLECTION = 'users';
+const SESSIONS_COLLECTION = 'sessions';
+const SESSION_COOKIE = 'wp_session';
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const ROOT_DIR = path.resolve(__dirname, '..');
 
 const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '5mb' }));
+
+// Security headers for all responses
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'geolocation=(self)');
+  next();
+});
 
 // ===== MongoDB Atlas Connection State =====
 let mongoClient = null;
 let tripsCollection = null;
+let usersCollection = null;
+let sessionsCollection = null;
 let connectPromise = null;
 let dbStatus = 'unconfigured'; // 'connected' | 'connecting' | 'unconfigured' | 'error'
 let dbMessage = 'Add MONGODB_URI to .env to enable MongoDB Atlas cloud sync.';
@@ -36,7 +53,7 @@ function isValidUri(uri) {
 async function connectToAtlas() {
   if (!isValidUri(MONGODB_URI)) {
     dbStatus = 'unconfigured';
-    dbMessage = 'MONGODB_URI is not configured in .env yet. Running in local-storage fallback mode.';
+    dbMessage = 'MONGODB_URI is not configured yet. Running in local-storage fallback mode.';
     console.log('[WayPulse DB] ' + dbMessage);
     return;
   }
@@ -70,23 +87,44 @@ async function connectToAtlas() {
     const db = mongoClient.db(MONGODB_DB);
     await db.command({ ping: 1 });
 
-    tripsCollection = db.collection(COLLECTION);
-    await tripsCollection.createIndex({ id: 1 }, { unique: true });
-    await tripsCollection.createIndex({ startedAt: -1 });
+    tripsCollection = db.collection(TRIPS_COLLECTION);
+    usersCollection = db.collection(USERS_COLLECTION);
+    sessionsCollection = db.collection(SESSIONS_COLLECTION);
+
+    // Users indexes
+    await usersCollection.createIndex({ email: 1 }, { unique: true });
+    await usersCollection.createIndex({ id: 1 }, { unique: true });
+
+    // Sessions indexes (TTL automatically removes expired sessions)
+    await sessionsCollection.createIndex({ tokenHash: 1 }, { unique: true });
+    await sessionsCollection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+    await sessionsCollection.createIndex({ userId: 1 });
+
+    // Trips indexes (migrate away from legacy global unique id index safely)
+    try {
+      const idxList = await tripsCollection.indexes();
+      if (idxList.some((idx) => idx.name === 'id_1' && idx.unique)) {
+        await tripsCollection.dropIndex('id_1');
+      }
+    } catch {}
+    await tripsCollection.createIndex({ userId: 1, id: 1 }, { unique: true });
+    await tripsCollection.createIndex({ userId: 1, startedAt: -1 });
 
     dbStatus = 'connected';
-    dbMessage = `Connected to MongoDB Atlas (${MONGODB_DB}.${COLLECTION})`;
+    dbMessage = `Connected to MongoDB Atlas (${MONGODB_DB})`;
     console.log('[WayPulse DB] ' + dbMessage);
   } catch (err) {
     dbStatus = 'error';
     dbMessage = `Could not connect to MongoDB Atlas: ${err.message}`;
     tripsCollection = null;
+    usersCollection = null;
+    sessionsCollection = null;
     console.error('[WayPulse DB] ' + dbMessage);
   }
 }
 
 async function ensureConnected() {
-  if (dbStatus === 'connected' && tripsCollection) return;
+  if (dbStatus === 'connected' && tripsCollection && usersCollection && sessionsCollection) return;
   if (!connectPromise) {
     connectPromise = connectToAtlas().finally(() => {
       if (dbStatus !== 'connected') {
@@ -95,6 +133,154 @@ async function ensureConnected() {
     });
   }
   return connectPromise;
+}
+
+// ===== Auth & Crypto Helpers =====
+function hashPassword(password) {
+  return new Promise((resolve, reject) => {
+    const salt = crypto.randomBytes(16).toString('hex');
+    crypto.scrypt(password, salt, 64, (err, derived) => {
+      if (err) return reject(err);
+      resolve(`${salt}:${derived.toString('hex')}`);
+    });
+  });
+}
+
+function verifyPassword(password, storedHash) {
+  return new Promise((resolve) => {
+    if (!storedHash || typeof storedHash !== 'string') return resolve(false);
+    const parts = storedHash.split(':');
+    if (parts.length !== 2) return resolve(false);
+    const [salt, keyHex] = parts;
+    if (!salt || !keyHex) return resolve(false);
+    crypto.scrypt(password, salt, 64, (err, derived) => {
+      if (err) return resolve(false);
+      try {
+        const expected = Buffer.from(keyHex, 'hex');
+        if (expected.length !== derived.length) return resolve(false);
+        resolve(crypto.timingSafeEqual(expected, derived));
+      } catch {
+        resolve(false);
+      }
+    });
+  });
+}
+
+function hashToken(rawToken) {
+  return crypto.createHash('sha256').update(String(rawToken)).digest('hex');
+}
+
+function generateUserId() {
+  return `usr_${crypto.randomBytes(12).toString('hex')}`;
+}
+
+function parseCookies(req) {
+  const header = req.headers.cookie;
+  const out = {};
+  if (!header) return out;
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    const key = part.slice(0, eq).trim();
+    const val = part.slice(eq + 1).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+function isSecureRequest(req) {
+  if (req.secure) return true;
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  if (proto === 'https') return true;
+  return process.env.VERCEL === '1' || process.env.NODE_ENV === 'production';
+}
+
+function setSessionCookie(req, res, rawToken) {
+  const maxAgeSec = Math.floor(SESSION_TTL_MS / 1000);
+  const parts = [
+    `${SESSION_COOKIE}=${encodeURIComponent(rawToken)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${maxAgeSec}`
+  ];
+  if (isSecureRequest(req)) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req, res) {
+  const parts = [
+    `${SESSION_COOKIE}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0'
+  ];
+  if (isSecureRequest(req)) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function publicUser(doc) {
+  if (!doc) return null;
+  return {
+    id: doc.id,
+    name: doc.name,
+    email: doc.email,
+    createdAt: doc.createdAt
+  };
+}
+
+function isValidEmail(email) {
+  return typeof email === 'string' && email.length <= 160 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+async function createSession(userId, req) {
+  const rawToken = crypto.randomBytes(32).toString('base64url');
+  const tokenHash = hashToken(rawToken);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
+  const userAgent = String(req.headers['user-agent'] || '').slice(0, 200);
+  await sessionsCollection.insertOne({
+    tokenHash,
+    userId,
+    userAgent,
+    createdAt: now,
+    expiresAt
+  });
+  return rawToken;
+}
+
+// Basic in-memory sliding-window rate limiter for auth endpoints
+const authRateBuckets = new Map();
+function checkAuthRateLimit(req, res, next) {
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  const maxAttempts = 25;
+  const ip = String(req.ip || req.headers['x-forwarded-for'] || 'unknown').split(',')[0].trim();
+
+  if (authRateBuckets.size > 500) {
+    for (const [k, list] of authRateBuckets.entries()) {
+      const fresh = list.filter((ts) => now - ts < windowMs);
+      if (fresh.length === 0) authRateBuckets.delete(k);
+      else authRateBuckets.set(k, fresh);
+    }
+  }
+
+  const hits = (authRateBuckets.get(ip) || []).filter((ts) => now - ts < windowMs);
+  if (hits.length >= maxAttempts) {
+    return res.status(429).json({
+      ok: false,
+      error: 'Too many attempts. Please wait a few minutes and try again.'
+    });
+  }
+  hits.push(now);
+  authRateBuckets.set(ip, hits);
+  next();
 }
 
 // ===== Validation / Sanitization Helpers =====
@@ -138,16 +324,17 @@ function sanitizeSegments(segments) {
   return out;
 }
 
-function sanitizeTrip(raw) {
+function sanitizeTrip(raw, userId) {
   if (!raw || typeof raw !== 'object') return null;
   const id = String(raw.id || '').trim().slice(0, 80);
-  if (!id) return null;
+  if (!id || !userId) return null;
 
   const segments = sanitizeSegments(raw.segments);
   const pointCount = segments.reduce((sum, s) => sum + s.length, 0);
 
   return {
     id,
+    userId,
     name: String(raw.name || 'Saved Trip').trim().slice(0, 80) || 'Saved Trip',
     startedAt: toFiniteNumber(raw.startedAt, Date.now()),
     endedAt: toFiniteNumber(raw.endedAt, Date.now()),
@@ -164,7 +351,7 @@ function sanitizeTrip(raw) {
 }
 
 function requireDb(req, res, next) {
-  if (!tripsCollection || dbStatus !== 'connected') {
+  if (!tripsCollection || !usersCollection || !sessionsCollection || dbStatus !== 'connected') {
     return res.status(503).json({
       ok: false,
       db: dbStatus,
@@ -174,27 +361,162 @@ function requireDb(req, res, next) {
   next();
 }
 
-// ===== API Routes =====
+function requireAuth(req, res, next) {
+  if (!req.user) {
+    return res.status(401).json({
+      ok: false,
+      error: 'Please sign in to access your synced trips.'
+    });
+  }
+  next();
+}
+
+// ===== API Middleware =====
 app.use('/api', async (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
   await ensureConnected();
+  req.user = null;
+  req.sessionTokenHash = null;
+
+  if (dbStatus === 'connected' && sessionsCollection && usersCollection) {
+    const cookies = parseCookies(req);
+    const rawToken = cookies[SESSION_COOKIE];
+    if (rawToken && rawToken.length >= 20 && rawToken.length <= 128) {
+      try {
+        const tokenHash = hashToken(rawToken);
+        const session = await sessionsCollection.findOne({
+          tokenHash,
+          expiresAt: { $gt: new Date() }
+        });
+        if (session) {
+          const userDoc = await usersCollection.findOne(
+            { id: session.userId },
+            { projection: { _id: 0, passwordHash: 0 } }
+          );
+          if (userDoc) {
+            req.user = publicUser(userDoc);
+            req.sessionTokenHash = tokenHash;
+          }
+        }
+      } catch (err) {
+        console.warn('[WayPulse Auth] Session lookup error:', err.message);
+      }
+    }
+  }
   next();
 });
 
+// ===== Health & Auth Routes =====
 app.get('/api/health', (req, res) => {
   res.json({
     ok: true,
     db: dbStatus,
     database: dbStatus === 'connected' ? MONGODB_DB : null,
+    authenticated: Boolean(req.user),
     message: dbMessage
   });
 });
 
-app.get('/api/trips', requireDb, async (req, res) => {
+app.get('/api/auth/me', (req, res) => {
+  res.json({
+    ok: true,
+    db: dbStatus,
+    user: req.user || null
+  });
+});
+
+app.post('/api/auth/register', requireDb, checkAuthRateLimit, async (req, res) => {
+  const name = String(req.body?.name || '').trim().slice(0, 60);
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const password = String(req.body?.password || '');
+
+  if (!name || name.length < 2) {
+    return res.status(400).json({ ok: false, error: 'Please enter your name (at least 2 characters).' });
+  }
+  if (!isValidEmail(email)) {
+    return res.status(400).json({ ok: false, error: 'Please enter a valid email address.' });
+  }
+  if (password.length < 6 || password.length > 128) {
+    return res.status(400).json({ ok: false, error: 'Password must be between 6 and 128 characters.' });
+  }
+
   try {
+    const existing = await usersCollection.findOne({ email }, { projection: { _id: 1 } });
+    if (existing) {
+      return res.status(409).json({ ok: false, error: 'An account with this email already exists. Try signing in.' });
+    }
+
+    const now = Date.now();
+    const passwordHash = await hashPassword(password);
+    const userDoc = {
+      id: generateUserId(),
+      name,
+      email,
+      passwordHash,
+      createdAt: now,
+      updatedAt: now
+    };
+    await usersCollection.insertOne(userDoc);
+
+    const rawToken = await createSession(userDoc.id, req);
+    setSessionCookie(req, res, rawToken);
+
+    res.status(201).json({ ok: true, user: publicUser(userDoc) });
+  } catch (err) {
+    if (err && err.code === 11000) {
+      return res.status(409).json({ ok: false, error: 'An account with this email already exists.' });
+    }
+    console.error('[POST /api/auth/register]', err.message);
+    res.status(500).json({ ok: false, error: 'Could not create account. Please try again.' });
+  }
+});
+
+app.post('/api/auth/login', requireDb, checkAuthRateLimit, async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const password = String(req.body?.password || '');
+
+  if (!isValidEmail(email) || !password) {
+    return res.status(400).json({ ok: false, error: 'Please enter your email and password.' });
+  }
+
+  try {
+    const userDoc = await usersCollection.findOne({ email });
+    const ok = userDoc ? await verifyPassword(password, userDoc.passwordHash) : false;
+    if (!userDoc || !ok) {
+      return res.status(401).json({ ok: false, error: 'Invalid email or password.' });
+    }
+
+    const rawToken = await createSession(userDoc.id, req);
+    setSessionCookie(req, res, rawToken);
+
+    res.json({ ok: true, user: publicUser(userDoc) });
+  } catch (err) {
+    console.error('[POST /api/auth/login]', err.message);
+    res.status(500).json({ ok: false, error: 'Could not sign in. Please try again.' });
+  }
+});
+
+app.post('/api/auth/logout', async (req, res) => {
+  if (req.sessionTokenHash && sessionsCollection && dbStatus === 'connected') {
+    try {
+      await sessionsCollection.deleteOne({ tokenHash: req.sessionTokenHash });
+    } catch {}
+  }
+  clearSessionCookie(req, res);
+  res.json({ ok: true });
+});
+
+// ===== Trip Routes (Strictly Per-User) =====
+app.get('/api/trips', requireDb, requireAuth, async (req, res) => {
+  try {
+    // Lightweight projection: omit heavy GPS segments array until a trip is opened/exported
     const trips = await tripsCollection
-      .find({}, { projection: { _id: 0 } })
+      .find(
+        { userId: req.user.id },
+        { projection: { _id: 0, userId: 0, segments: 0 } }
+      )
       .sort({ startedAt: -1 })
-      .limit(100)
+      .limit(200)
       .toArray();
     res.json({ ok: true, trips });
   } catch (err) {
@@ -203,37 +525,61 @@ app.get('/api/trips', requireDb, async (req, res) => {
   }
 });
 
-app.post('/api/trips', requireDb, async (req, res) => {
-  const trip = sanitizeTrip(req.body);
+app.get('/api/trips/:id', requireDb, requireAuth, async (req, res) => {
+  const id = String(req.params.id || '').trim().slice(0, 80);
+  if (!id) {
+    return res.status(400).json({ ok: false, error: 'Invalid trip id' });
+  }
+  try {
+    const trip = await tripsCollection.findOne(
+      { userId: req.user.id, id },
+      { projection: { _id: 0, userId: 0 } }
+    );
+    if (!trip) {
+      return res.status(404).json({ ok: false, error: 'Trip not found' });
+    }
+    res.json({ ok: true, trip });
+  } catch (err) {
+    console.error('[GET /api/trips/:id]', err.message);
+    res.status(500).json({ ok: false, error: 'Failed to load trip' });
+  }
+});
+
+app.post('/api/trips', requireDb, requireAuth, async (req, res) => {
+  const trip = sanitizeTrip(req.body, req.user.id);
   if (!trip) {
     return res.status(400).json({ ok: false, error: 'Invalid trip payload' });
   }
   try {
     await tripsCollection.updateOne(
-      { id: trip.id },
+      { userId: req.user.id, id: trip.id },
       { $set: trip },
       { upsert: true }
     );
-    res.status(201).json({ ok: true, trip });
+    const { userId: _omit, ...publicTrip } = trip;
+    res.status(201).json({ ok: true, trip: publicTrip });
   } catch (err) {
     console.error('[POST /api/trips]', err.message);
     res.status(500).json({ ok: false, error: 'Failed to save trip' });
   }
 });
 
-app.post('/api/trips/bulk', requireDb, async (req, res) => {
+app.post('/api/trips/bulk', requireDb, requireAuth, async (req, res) => {
   const rawList = Array.isArray(req.body?.trips) ? req.body.trips : null;
   if (!rawList) {
     return res.status(400).json({ ok: false, error: 'Expected { trips: [...] }' });
   }
-  const cleanTrips = rawList.slice(0, 100).map(sanitizeTrip).filter(Boolean);
+  const cleanTrips = rawList
+    .slice(0, 100)
+    .map((t) => sanitizeTrip(t, req.user.id))
+    .filter(Boolean);
   if (!cleanTrips.length) {
     return res.json({ ok: true, synced: 0 });
   }
   try {
     const ops = cleanTrips.map((trip) => ({
       updateOne: {
-        filter: { id: trip.id },
+        filter: { userId: req.user.id, id: trip.id },
         update: { $setOnInsert: trip },
         upsert: true
       }
@@ -246,7 +592,7 @@ app.post('/api/trips/bulk', requireDb, async (req, res) => {
   }
 });
 
-app.patch('/api/trips/:id', requireDb, async (req, res) => {
+app.patch('/api/trips/:id', requireDb, requireAuth, async (req, res) => {
   const id = String(req.params.id || '').trim().slice(0, 80);
   const name = String(req.body?.name || '').trim().slice(0, 80);
   if (!id || !name) {
@@ -254,7 +600,7 @@ app.patch('/api/trips/:id', requireDb, async (req, res) => {
   }
   try {
     const result = await tripsCollection.updateOne(
-      { id },
+      { userId: req.user.id, id },
       { $set: { name, updatedAt: Date.now() } }
     );
     if (result.matchedCount === 0) {
@@ -267,13 +613,13 @@ app.patch('/api/trips/:id', requireDb, async (req, res) => {
   }
 });
 
-app.delete('/api/trips/:id', requireDb, async (req, res) => {
+app.delete('/api/trips/:id', requireDb, requireAuth, async (req, res) => {
   const id = String(req.params.id || '').trim().slice(0, 80);
   if (!id) {
     return res.status(400).json({ ok: false, error: 'Invalid trip id' });
   }
   try {
-    await tripsCollection.deleteOne({ id });
+    await tripsCollection.deleteOne({ userId: req.user.id, id });
     res.json({ ok: true, id });
   } catch (err) {
     console.error('[DELETE /api/trips/:id]', err.message);
@@ -281,9 +627,9 @@ app.delete('/api/trips/:id', requireDb, async (req, res) => {
   }
 });
 
-app.delete('/api/trips', requireDb, async (req, res) => {
+app.delete('/api/trips', requireDb, requireAuth, async (req, res) => {
   try {
-    await tripsCollection.deleteMany({});
+    await tripsCollection.deleteMany({ userId: req.user.id });
     res.json({ ok: true });
   } catch (err) {
     console.error('[DELETE /api/trips]', err.message);
@@ -292,16 +638,34 @@ app.delete('/api/trips', requireDb, async (req, res) => {
 });
 
 // ===== Static Frontend Assets (explicit allowlist — never exposes .env or server/) =====
-app.use('/css', express.static(path.join(ROOT_DIR, 'css')));
-app.use('/js', express.static(path.join(ROOT_DIR, 'js')));
-app.use('/icons', express.static(path.join(ROOT_DIR, 'icons')));
-app.get('/manifest.json', (req, res) => res.sendFile(path.join(ROOT_DIR, 'manifest.json')));
-app.get('/sw.js', (req, res) => res.sendFile(path.join(ROOT_DIR, 'sw.js')));
-app.get(['/', '/index.html'], (req, res) => res.sendFile(path.join(ROOT_DIR, 'index.html')));
+const staticOpts = { maxAge: '1d', etag: true, lastModified: true };
+app.use('/css', express.static(path.join(ROOT_DIR, 'css'), staticOpts));
+app.use('/js', express.static(path.join(ROOT_DIR, 'js'), staticOpts));
+app.use('/icons', express.static(path.join(ROOT_DIR, 'icons'), { maxAge: '7d', etag: true }));
+
+app.get('/manifest.json', (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.sendFile(path.join(ROOT_DIR, 'manifest.json'));
+});
+app.get('/sw.js', (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.sendFile(path.join(ROOT_DIR, 'sw.js'));
+});
+app.get(['/', '/index.html'], (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+  res.sendFile(path.join(ROOT_DIR, 'index.html'));
+});
 
 // 404 for unknown API routes
 app.use('/api', (req, res) => {
   res.status(404).json({ ok: false, error: 'API endpoint not found' });
+});
+
+// Express error handler (avoid leaking stack traces)
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  console.error('[WayPulse Server Error]', err && err.message ? err.message : err);
+  res.status(500).json({ ok: false, error: 'Internal server error' });
 });
 
 async function start() {
