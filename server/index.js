@@ -20,6 +20,7 @@ app.use(express.json({ limit: '5mb' }));
 // ===== MongoDB Atlas Connection State =====
 let mongoClient = null;
 let tripsCollection = null;
+let connectPromise = null;
 let dbStatus = 'unconfigured'; // 'connected' | 'connecting' | 'unconfigured' | 'error'
 let dbMessage = 'Add MONGODB_URI to .env to enable MongoDB Atlas cloud sync.';
 
@@ -54,7 +55,9 @@ async function connectToAtlas() {
       // On some Windows networks Node's c-ares resolver refuses SRV queries; retry with public DNS
       if (firstErr.message && firstErr.message.includes('querySrv') && MONGODB_URI.startsWith('mongodb+srv://')) {
         console.warn('[WayPulse DB] Local DNS refused SRV query; retrying with public DNS (8.8.8.8, 1.1.1.1)...');
-        dns.setServers(['8.8.8.8', '1.1.1.1']);
+        try {
+          dns.setServers(['8.8.8.8', '1.1.1.1']);
+        } catch {}
         mongoClient = new MongoClient(MONGODB_URI, {
           serverSelectionTimeoutMS: 10000,
           maxPoolSize: 10
@@ -80,6 +83,18 @@ async function connectToAtlas() {
     tripsCollection = null;
     console.error('[WayPulse DB] ' + dbMessage);
   }
+}
+
+async function ensureConnected() {
+  if (dbStatus === 'connected' && tripsCollection) return;
+  if (!connectPromise) {
+    connectPromise = connectToAtlas().finally(() => {
+      if (dbStatus !== 'connected') {
+        connectPromise = null;
+      }
+    });
+  }
+  return connectPromise;
 }
 
 // ===== Validation / Sanitization Helpers =====
@@ -160,6 +175,11 @@ function requireDb(req, res, next) {
 }
 
 // ===== API Routes =====
+app.use('/api', async (req, res, next) => {
+  await ensureConnected();
+  next();
+});
+
 app.get('/api/health', (req, res) => {
   res.json({
     ok: true,
@@ -285,7 +305,7 @@ app.use('/api', (req, res) => {
 });
 
 async function start() {
-  await connectToAtlas();
+  await ensureConnected();
   const server = app.listen(PORT, () => {
     console.log(`[WayPulse] Running at http://localhost:${PORT}`);
   });
@@ -302,4 +322,8 @@ async function start() {
   process.on('SIGTERM', shutdown);
 }
 
-start();
+if (require.main === module) {
+  start();
+}
+
+module.exports = app;
