@@ -29,7 +29,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
 
   <!-- App Styles -->
-  <link rel="stylesheet" href="./css/styles.css?v=5" />
+  <link rel="stylesheet" href="./css/styles.css?v=8" />
 </head>
 <body>
   <div class="app-shell" id="appShell" data-state="idle" data-sheet="default">
@@ -182,6 +182,7 @@
         <div class="viewing-trip-text">
           <span class="viewing-label">Viewing Saved Trip</span>
           <strong id="viewingTripTitle">Morning Drive</strong>
+          <span class="viewing-meta hidden" id="viewingTripMeta"></span>
         </div>
         <button class="btn-sm btn-secondary" id="exitViewingTripBtn" type="button">Close</button>
       </div>
@@ -540,11 +541,12 @@
   </div>
 
   <!-- App Modules -->
-  <script src="./js/utils.js?v=5" defer></script>
-  <script src="./js/storage.js?v=5" defer></script>
-  <script src="./js/speedometer.js?v=7" defer></script>
-  <script src="./js/map.js?v=5" defer></script>
-  <script src="./js/tracker.js?v=5" defer></script>
-  <script src="./js/app.js?v=5" defer></script>
+  <script src="./js/utils.js?v=8" defer></script>
+  <script src="./js/routing.js?v=8" defer></script>
+  <script src="./js/storage.js?v=8" defer></script>
+  <script src="./js/speedometer.js?v=8" defer></script>
+  <script src="./js/map.js?v=8" defer></script>
+  <script src="./js/tracker.js?v=8" defer></script>
+  <script src="./js/app.js?v=8" defer></script>
 </body>
 </html>

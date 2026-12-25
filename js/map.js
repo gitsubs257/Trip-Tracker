@@ -80,6 +80,8 @@
       this.tripState = 'idle';
       this.currentHeading = null;
       this.summaryMap = null;
+      this._routeRenderId = 0;
+      this._summaryRenderId = 0;
       this._init();
     }
 
@@ -137,9 +139,11 @@
       }
       this.tileLayer = L.tileLayer(cfg.url, cfg.options).addTo(this.map);
 
-      // Keep route lines bright in dark mode
-      this.routePolylines.forEach((line) => {
-        line.setStyle({ color: key === 'dark' ? '#34D399' : '#2563EB' });
+      // Keep route lines bright in dark mode while preserving subtle outer glow
+      const lineColor = key === 'dark' ? '#34D399' : '#2563EB';
+      const glowColor = key === 'dark' ? 'rgba(52,211,153,0.22)' : 'rgba(37,99,235,0.20)';
+      this.routePolylines.forEach((line, idx) => {
+        line.setStyle({ color: idx % 2 === 0 ? glowColor : lineColor });
       });
     }
 
@@ -215,10 +219,9 @@
       }
     }
 
-    /** Draw full segments array: [[{lat,lng},...], [{lat,lng},...]] */
-    renderRoute(segments, options = {}) {
-      if (!this.map) return;
-      this.clearRoute();
+    /** Internal helper to draw polylines, pause connectors, and start/end markers */
+    _drawRouteLayers(segments, showEndMarker) {
+      this._clearRouteLayers();
 
       const validSegs = (segments || []).filter((seg) => Array.isArray(seg) && seg.length > 0);
       if (!validSegs.length) return;
@@ -277,7 +280,7 @@
       }).addTo(this.map);
 
       // End marker (only when viewing a completed trip)
-      if (options.showEndMarker) {
+      if (showEndMarker) {
         const lastSeg = validSegs[validSegs.length - 1];
         const lastPt = lastSeg[lastSeg.length - 1];
         this.endMarker = L.marker([lastPt.lat, lastPt.lng], {
@@ -290,10 +293,54 @@
           title: 'Trip End'
         }).addTo(this.map);
       }
+    }
 
+    /** Replace only the active route polylines in place (e.g. after live GPS gap snaps to roads) */
+    replaceRoutePolylines(segments) {
+      if (!this.map) return;
+      this._drawRouteLayers(segments, Boolean(this.endMarker));
+    }
+
+    /** Draw full segments array: [[{lat,lng},...], [{lat,lng},...]] */
+    renderRoute(segments, options = {}) {
+      if (!this.map) return;
+      const renderId = ++this._routeRenderId;
+      const showEndMarker = Boolean(options.showEndMarker);
+
+      this._drawRouteLayers(segments, showEndMarker);
       if (options.fit) {
         this.fitRoute();
       }
+
+      const validSegs = (segments || []).filter((seg) => Array.isArray(seg) && seg.length > 0);
+      const canSnap = Boolean(options.snapToRoads && global.WP_Routing && validSegs.some((s) => s.length >= 2));
+      if (!canSnap) return;
+
+      if (typeof options.onRoadStatus === 'function') {
+        options.onRoadStatus('matching');
+      }
+
+      global.WP_Routing.snapSegmentsToRoads(validSegs).then((result) => {
+        if (renderId !== this._routeRenderId || !this.map) return;
+        if (result && result.usedRoadRouting && Array.isArray(result.segments)) {
+          this._drawRouteLayers(result.segments, showEndMarker);
+          if (options.fit) {
+            this.fitRoute();
+          }
+          if (typeof options.onRoadResult === 'function') {
+            options.onRoadResult(result);
+          }
+        }
+        if (typeof options.onRoadStatus === 'function') {
+          if (result?.usedRoadRouting && !result?.hasUnroutedGap) {
+            options.onRoadStatus(result.routedGapCount > 0 ? 'routed' : 'matched', result);
+          } else if (result?.hasUnroutedGap) {
+            options.onRoadStatus('offline', result);
+          } else {
+            options.onRoadStatus('raw', result);
+          }
+        }
+      });
     }
 
     /** Append a single live point cleanly onto the last active segment */
@@ -356,7 +403,7 @@
       }
     }
 
-    clearRoute() {
+    _clearRouteLayers() {
       if (!this.map) return;
       this.routePolylines.forEach((l) => this.map.removeLayer(l));
       this.pauseConnectors.forEach((l) => this.map.removeLayer(l));
@@ -370,6 +417,11 @@
         this.map.removeLayer(this.endMarker);
         this.endMarker = null;
       }
+    }
+
+    clearRoute() {
+      this._routeRenderId += 1;
+      this._clearRouteLayers();
     }
 
     fitRoute() {
@@ -398,7 +450,8 @@
     }
 
     /** Render a clean non-interactive route preview inside the Trip Summary modal */
-    renderSummaryMap(containerId, trip) {
+    renderSummaryMap(containerId, trip, options = {}) {
+      const renderId = ++this._summaryRenderId;
       if (this.summaryMap) {
         this.summaryMap.remove();
         this.summaryMap = null;
@@ -420,65 +473,89 @@
       el.classList.add(cfg.cssClass);
       L.tileLayer(cfg.url, cfg.options).addTo(sMap);
 
-      const segs = (trip.segments || []).filter((s) => s.length > 0);
-      const bounds = L.latLngBounds([]);
+      const overlayGroup = L.layerGroup().addTo(sMap);
 
-      segs.forEach((seg, idx) => {
-        const ll = seg.map((p) => [p.lat, p.lng]);
-        if (ll.length >= 2) {
-          L.polyline(ll, {
-            color: this.style === 'dark' ? '#34D399' : '#2563EB',
-            weight: 4.5,
-            lineCap: 'round',
-            lineJoin: 'round'
-          }).addTo(sMap);
-        }
-        if (idx > 0 && segs[idx - 1].length > 0) {
-          const prev = segs[idx - 1][segs[idx - 1].length - 1];
-          L.polyline([[prev.lat, prev.lng], [seg[0].lat, seg[0].lng]], {
-            color: '#F59E0B',
-            weight: 2.5,
-            dashArray: '5 6'
-          }).addTo(sMap);
-        }
-        ll.forEach((p) => bounds.extend(p));
-      });
+      const drawSummarySegments = (segs) => {
+        overlayGroup.clearLayers();
+        const bounds = L.latLngBounds([]);
 
-      if (segs.length) {
-        const first = segs[0][0];
-        const lastSeg = segs[segs.length - 1];
-        const last = lastSeg[lastSeg.length - 1];
-        L.marker([first.lat, first.lng], {
-          icon: L.divIcon({
-            className: '',
-            html: '<div class="route-pin route-pin-start"></div>',
-            iconSize: [16, 16],
-            iconAnchor: [8, 8]
-          })
-        }).addTo(sMap);
-        if (first !== last) {
-          L.marker([last.lat, last.lng], {
+        segs.forEach((seg, idx) => {
+          const ll = seg.map((p) => [p.lat, p.lng]);
+          if (ll.length >= 2) {
+            L.polyline(ll, {
+              color: this.style === 'dark' ? '#34D399' : '#2563EB',
+              weight: 4.5,
+              lineCap: 'round',
+              lineJoin: 'round'
+            }).addTo(overlayGroup);
+          }
+          if (idx > 0 && segs[idx - 1].length > 0) {
+            const prev = segs[idx - 1][segs[idx - 1].length - 1];
+            L.polyline([[prev.lat, prev.lng], [seg[0].lat, seg[0].lng]], {
+              color: '#F59E0B',
+              weight: 2.5,
+              dashArray: '5 6'
+            }).addTo(overlayGroup);
+          }
+          ll.forEach((p) => bounds.extend(p));
+        });
+
+        if (segs.length) {
+          const first = segs[0][0];
+          const lastSeg = segs[segs.length - 1];
+          const last = lastSeg[lastSeg.length - 1];
+          L.marker([first.lat, first.lng], {
             icon: L.divIcon({
               className: '',
-              html: '<div class="route-pin route-pin-end"></div>',
+              html: '<div class="route-pin route-pin-start"></div>',
               iconSize: [16, 16],
               iconAnchor: [8, 8]
             })
-          }).addTo(sMap);
+          }).addTo(overlayGroup);
+          if (first !== last) {
+            L.marker([last.lat, last.lng], {
+              icon: L.divIcon({
+                className: '',
+                html: '<div class="route-pin route-pin-end"></div>',
+                iconSize: [16, 16],
+                iconAnchor: [8, 8]
+              })
+            }).addTo(overlayGroup);
+          }
         }
-      }
 
-      if (bounds.isValid()) {
-        sMap.fitBounds(bounds, { padding: [26, 26], maxZoom: 16 });
-      } else {
-        sMap.setView(DEFAULT_CENTER, DEFAULT_ZOOM);
-      }
+        if (bounds.isValid()) {
+          sMap.fitBounds(bounds, { padding: [26, 26], maxZoom: 16 });
+        } else {
+          sMap.setView(DEFAULT_CENTER, DEFAULT_ZOOM);
+        }
+      };
+
+      const segs = (trip.segments || []).filter((s) => Array.isArray(s) && s.length > 0);
+      drawSummarySegments(segs);
 
       this.summaryMap = sMap;
-      setTimeout(() => sMap.invalidateSize(), 120);
+      setTimeout(() => {
+        if (renderId === this._summaryRenderId && this.summaryMap === sMap) {
+          sMap.invalidateSize();
+        }
+      }, 120);
+
+      if (global.WP_Routing && segs.some((s) => s.length >= 2)) {
+        global.WP_Routing.snapSegmentsToRoads(segs).then((result) => {
+          if (renderId !== this._summaryRenderId || this.summaryMap !== sMap) return;
+          if (result && result.usedRoadRouting && Array.isArray(result.segments)) {
+            drawSummarySegments(result.segments);
+            if (typeof options.onRoadResult === 'function') {
+              options.onRoadResult(result);
+            }
+          }
+        });
+      }
     }
 
     destroySummaryMap() {
+      this._summaryRenderId += 1;
       if (this.summaryMap) {
         this.summaryMap.remove();
         this.summaryMap = null;

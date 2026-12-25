@@ -506,9 +506,8 @@
           if (computedSpeed < STATIONARY_SPEED_MPS) {
             this.currentSpeedMps = 0;
             this._emitTelemetry();
-            // Persist immediately when any meaningful point arrives during background transitions
-      this.lastGpsEventTs = Date.now();
-      this.onPosition({ lat: latitude, lng: longitude, accuracy, heading: this.headingDeg });
+            this.lastGpsEventTs = Date.now();
+            this.onPosition({ lat: latitude, lng: longitude, accuracy, heading: this.headingDeg });
             return;
           }
         }
@@ -549,16 +548,13 @@
       this.lastPoint = candidate;
       this.totalPoints += 1;
 
-      // Persist immediately when any meaningful point arrives during background transitions
       this.lastGpsEventTs = Date.now();
       this.onPosition({ lat: latitude, lng: longitude, accuracy, heading: this.headingDeg });
       this.onPoint(candidate, isNewSeg);
       this._emitTelemetry();
 
-      // Persist periodically every 3 points
-      if (this.totalPoints % 3 === 0 || isNewSeg) {
-        this._persistSnapshot();
-      }
+      // Persist immediately so sparse trips aren't lost if mobile browser kills the tab while locked
+      this._persistSnapshot();
     }
 
     _handleGpsError(err) {
@@ -650,10 +646,11 @@
       this._emitTelemetry();
 
       if (this.isDemo) return;
-      if (this.watchId == null) {
+      const staleMs = this.lastGpsEventTs ? Date.now() - this.lastGpsEventTs : Infinity;
+      if (this.watchId == null || staleMs > 10000) {
         this._startGpsWatch();
       }
-      if (!this.lastGpsEventTs || Date.now() - this.lastGpsEventTs > 4000) {
+      if (staleMs > 4000) {
         if (navigator.geolocation) {
           navigator.geolocation.getCurrentPosition(
             (pos) => this._handleGpsPosition(pos),

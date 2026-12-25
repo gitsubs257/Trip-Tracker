@@ -1,16 +1,17 @@
-const CACHE_NAME = 'waypulse-v7';
-const RUNTIME_CACHE = 'waypulse-runtime-v7';
+const CACHE_NAME = 'waypulse-v8';
+const RUNTIME_CACHE = 'waypulse-runtime-v8';
 
 const APP_SHELL = [
   '/',
   '/index.html',
-  '/css/styles.css?v=5',
-  '/js/utils.js?v=5',
-  '/js/storage.js?v=5',
-  '/js/speedometer.js?v=7',
-  '/js/map.js?v=5',
-  '/js/tracker.js?v=5',
-  '/js/app.js?v=5',
+  '/css/styles.css?v=8',
+  '/js/utils.js?v=8',
+  '/js/routing.js?v=8',
+  '/js/storage.js?v=8',
+  '/js/speedometer.js?v=8',
+  '/js/map.js?v=8',
+  '/js/tracker.js?v=8',
+  '/js/app.js?v=8',
   '/manifest.json',
   '/icons/icon.svg',
   '/icons/icon-192.png',
@@ -51,11 +52,12 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Never cache API calls or dynamic map tiles
+  // Never cache API calls, OSRM routing responses, or dynamic map tiles
   if (
     url.pathname.startsWith('/api/') ||
     url.hostname.includes('tile.openstreetmap.org') ||
-    url.hostname.includes('basemaps.cartocdn.com')
+    url.hostname.includes('basemaps.cartocdn.com') ||
+    url.hostname.includes('project-osrm.org')
   ) {
     return;
   }

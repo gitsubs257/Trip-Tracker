@@ -3,6 +3,7 @@
   'use strict';
 
   const U = window.WP_Utils;
+  const Routing = window.WP_Routing;
   const Storage = window.WP_Storage;
   const Speedometer = window.WP_Speedometer;
   const MapController = window.WP_MapController;
@@ -14,8 +15,10 @@
     let currentTheme = settings.theme;
     let currentSheetState = 'default'; // 'collapsed' | 'default' | 'expanded'
     let activeSummaryTrip = null;
+    let activeSummaryRoad = null;
     let viewingSavedTrip = null;
     let pendingRecoverySnap = null;
+    let liveGapRoutes = new Map();
 
     // ===== DOM References =====
     const $ = (id) => document.getElementById(id);
@@ -91,6 +94,7 @@
 
     const viewingTripBanner = $('viewingTripBanner');
     const viewingTripTitle = $('viewingTripTitle');
+    const viewingTripMeta = $('viewingTripMeta');
     const exitViewingTripBtn = $('exitViewingTripBtn');
 
     const recoveryBanner = $('recoveryBanner');
@@ -193,6 +197,34 @@
       onPoint: (pt, isNewSeg) => {
         if (!viewingSavedTrip) {
           mapCtrl.appendPoint(pt, isNewSeg);
+        }
+        // If GPS slept/jumped > 120m during a real trip, snap that gap onto actual roads
+        if (!tracker.isDemo && !isNewSeg && Routing && tracker.segments.length) {
+          const segIdx = tracker.segments.length - 1;
+          const seg = tracker.segments[segIdx];
+          if (seg && seg.length >= 2) {
+            const prevPt = seg[seg.length - 2];
+            const straightDist = U.haversineDistance(prevPt.lat, prevPt.lng, pt.lat, pt.lng);
+            if (straightDist > Routing.GAP_ROUTE_THRESHOLD_M) {
+              const key = `${segIdx}:${prevPt.ts}:${pt.ts}`;
+              const tripId = tracker.tripId;
+              Routing.routePair(prevPt, pt).then((roadPts) => {
+                if (!roadPts || roadPts.length < 2) return;
+                if (tracker.state === 'idle' || tracker.tripId !== tripId) return;
+                if (liveGapRoutes.has(key)) return;
+                liveGapRoutes.set(key, roadPts);
+
+                const roadDist = Routing.sumSegmentDistance([roadPts]);
+                if (roadDist > straightDist && roadDist < Math.max(15000, straightDist * 6)) {
+                  tracker.distanceM += roadDist - straightDist;
+                  tracker.persistNow();
+                }
+                if (!viewingSavedTrip) {
+                  mapCtrl.replaceRoutePolylines(Routing.applyLiveGaps(tracker.segments, liveGapRoutes));
+                }
+              });
+            }
+          }
         }
       },
       onPosition: ({ lat, lng, accuracy, heading, forceCenter }) => {
@@ -331,13 +363,21 @@
     }
 
     // ===== Saved Trip Viewing =====
+    function setViewingMeta(text) {
+      if (!viewingTripMeta) return;
+      viewingTripMeta.textContent = text || '';
+      viewingTripMeta.classList.toggle('hidden', !text);
+    }
+
     function exitViewingSavedTrip() {
       if (!viewingSavedTrip) return;
       viewingSavedTrip = null;
+      setViewingMeta('');
       viewingTripBanner.classList.add('hidden');
       mapCtrl.clearRoute();
       if (tracker.state !== 'idle' && tracker.segments.length) {
-        mapCtrl.renderRoute(tracker.segments, { showEndMarker: false });
+        const displaySegs = Routing ? Routing.applyLiveGaps(tracker.segments, liveGapRoutes) : tracker.segments;
+        mapCtrl.renderRoute(displaySegs, { showEndMarker: false });
       }
       if (window.innerWidth < 900 && currentSheetState === 'collapsed') {
         setSheetState('default');
@@ -357,9 +397,29 @@
       }
       viewingSavedTrip = fullTrip;
       viewingTripTitle.textContent = fullTrip.name || 'Saved Trip';
+      setViewingMeta('');
       viewingTripBanner.classList.remove('hidden');
       historyOverlay.classList.add('hidden');
-      mapCtrl.renderRoute(fullTrip.segments || [], { showEndMarker: true, fit: true });
+      mapCtrl.renderRoute(fullTrip.segments || [], {
+        showEndMarker: true,
+        fit: true,
+        snapToRoads: true,
+        onRoadStatus: (status, result) => {
+          if (viewingSavedTrip?.id !== fullTrip.id) return;
+          if (status === 'matching') {
+            setViewingMeta('Aligning route to roads…');
+          } else if (status === 'routed' && result) {
+            const distDisp = U.metersToDisplayDistance(result.distanceM, currentUnit).toFixed(1);
+            setViewingMeta(`Road path • ${distDisp} ${U.distUnitLabel(currentUnit)}`);
+          } else if (status === 'matched') {
+            setViewingMeta('Matched to roads');
+          } else if (status === 'offline') {
+            setViewingMeta('Offline — showing recorded GPS points');
+          } else {
+            setViewingMeta('');
+          }
+        }
+      });
       if (window.innerWidth < 900) {
         setSheetState('collapsed');
       }
@@ -457,8 +517,17 @@
     function populateSummaryStats(trip) {
       const spdLbl = U.speedUnitLabel(currentUnit);
       const dstLbl = U.distUnitLabel(currentUnit);
-      sumDist.textContent = `${U.metersToDisplayDistance(trip.distanceM, currentUnit).toFixed(2)} ${dstLbl}`;
-      sumAvg.textContent = `${U.mpsToDisplaySpeed(trip.avgSpeedMps, currentUnit).toFixed(1)} ${spdLbl}`;
+      const useRoadDist = Boolean(
+        activeSummaryRoad &&
+        activeSummaryRoad.routedGapCount > 0 &&
+        activeSummaryRoad.distanceM > (trip.distanceM || 0)
+      );
+      const distM = useRoadDist ? activeSummaryRoad.distanceM : trip.distanceM;
+      const avgMps = useRoadDist && trip.movingMs > 1000
+        ? distM / (trip.movingMs / 1000)
+        : trip.avgSpeedMps;
+      sumDist.textContent = `${U.metersToDisplayDistance(distM, currentUnit).toFixed(2)} ${dstLbl}`;
+      sumAvg.textContent = `${U.mpsToDisplaySpeed(avgMps, currentUnit).toFixed(1)} ${spdLbl}`;
       sumMax.textContent = `${U.mpsToDisplaySpeed(trip.maxSpeedMps, currentUnit).toFixed(1)} ${spdLbl}`;
       sumDuration.textContent = U.formatDuration(trip.movingMs);
       sumPaused.textContent = U.formatDuration(trip.pausedMs);
@@ -467,10 +536,19 @@
 
     function openSummaryModal(trip) {
       activeSummaryTrip = trip;
+      activeSummaryRoad = null;
       summaryNameInput.value = trip.name || 'Trip';
       populateSummaryStats(trip);
       summaryOverlay.classList.remove('hidden');
-      setTimeout(() => mapCtrl.renderSummaryMap('summaryMap', trip), 60);
+      setTimeout(() => {
+        mapCtrl.renderSummaryMap('summaryMap', trip, {
+          onRoadResult: (result) => {
+            if (!activeSummaryTrip || activeSummaryTrip.id !== trip.id) return;
+            activeSummaryRoad = result;
+            populateSummaryStats(activeSummaryTrip);
+          }
+        });
+      }, 60);
     }
 
     function closeSummaryModal() {
@@ -482,6 +560,7 @@
           renderHistory();
         }
       }
+      activeSummaryRoad = null;
       summaryOverlay.classList.add('hidden');
       mapCtrl.destroySummaryMap();
     }
@@ -619,6 +698,7 @@
       exitViewingSavedTrip();
       recoveryBanner.classList.add('hidden');
       Storage.clearActiveTrip();
+      liveGapRoutes.clear();
       mapCtrl.clearRoute();
       mapCtrl.enableAutoFollow();
       if (tracker.startTrip()) {
@@ -631,6 +711,7 @@
       exitViewingSavedTrip();
       recoveryBanner.classList.add('hidden');
       Storage.clearActiveTrip();
+      liveGapRoutes.clear();
       mapCtrl.clearRoute();
       mapCtrl.enableAutoFollow();
       tracker.startDemoTrip();
@@ -657,6 +738,7 @@
     confirmDiscardBtn.addEventListener('click', () => {
       stopConfirmOverlay.classList.add('hidden');
       tracker.discardTrip();
+      liveGapRoutes.clear();
       closeTripNotification();
       mapCtrl.clearRoute();
       U.showToast('Trip discarded');
@@ -664,6 +746,7 @@
     confirmSaveBtn.addEventListener('click', () => {
       stopConfirmOverlay.classList.add('hidden');
       const completed = tracker.stopTrip();
+      liveGapRoutes.clear();
       closeTripNotification();
       if (!completed) return;
       Storage.saveTrip(completed);
@@ -684,11 +767,20 @@
     summaryOverlay.addEventListener('click', (e) => {
       if (e.target === summaryOverlay) closeSummaryModal();
     });
-    summaryExportGpxBtn.addEventListener('click', () => {
+    summaryExportGpxBtn.addEventListener('click', async () => {
       if (!activeSummaryTrip) return;
       activeSummaryTrip.name = summaryNameInput.value.trim() || activeSummaryTrip.name;
-      const gpx = U.tripToGpx(activeSummaryTrip);
-      U.downloadFile(`${U.sanitizeFilename(activeSummaryTrip.name)}.gpx`, gpx, 'application/gpx+xml');
+      let exportTrip = activeSummaryTrip;
+      if (activeSummaryRoad?.usedRoadRouting && activeSummaryRoad.segments?.length) {
+        exportTrip = { ...activeSummaryTrip, segments: activeSummaryRoad.segments };
+      } else if (Routing && activeSummaryTrip.segments?.some((s) => s.length >= 2)) {
+        const snapped = await Routing.snapSegmentsToRoads(activeSummaryTrip.segments);
+        if (snapped?.usedRoadRouting && snapped.segments?.length) {
+          exportTrip = { ...activeSummaryTrip, segments: snapped.segments };
+        }
+      }
+      const gpx = U.tripToGpx(exportTrip);
+      U.downloadFile(`${U.sanitizeFilename(exportTrip.name)}.gpx`, gpx, 'application/gpx+xml');
       U.showToast('GPX file exported');
     });
     summaryExportJsonBtn.addEventListener('click', () => {
@@ -917,7 +1009,14 @@
           U.showToast('Could not load route points for export');
           return;
         }
-        U.downloadFile(`${U.sanitizeFilename(fullTrip.name)}.gpx`, U.tripToGpx(fullTrip), 'application/gpx+xml');
+        let exportTrip = fullTrip;
+        if (Routing && fullTrip.segments.some((s) => s.length >= 2)) {
+          const snapped = await Routing.snapSegmentsToRoads(fullTrip.segments);
+          if (snapped?.usedRoadRouting && snapped.segments?.length) {
+            exportTrip = { ...fullTrip, segments: snapped.segments };
+          }
+        }
+        U.downloadFile(`${U.sanitizeFilename(exportTrip.name)}.gpx`, U.tripToGpx(exportTrip), 'application/gpx+xml');
         U.showToast('GPX file exported');
       } else if (action === 'delete') {
         Storage.deleteTrip(trip.id);
@@ -952,14 +1051,16 @@
     recoverResumeBtn.addEventListener('click', () => {
       recoveryBanner.classList.add('hidden');
       if (!pendingRecoverySnap) return;
+      liveGapRoutes.clear();
       tracker.restoreSnapshot(pendingRecoverySnap);
-      mapCtrl.renderRoute(pendingRecoverySnap.segments || [], { fit: true });
+      mapCtrl.renderRoute(pendingRecoverySnap.segments || [], { fit: true, snapToRoads: !pendingRecoverySnap.isDemo });
       U.showToast('Trip restored — tap Resume when ready');
       pendingRecoverySnap = null;
     });
     recoverDiscardBtn.addEventListener('click', () => {
       recoveryBanner.classList.add('hidden');
       Storage.clearActiveTrip();
+      liveGapRoutes.clear();
       pendingRecoverySnap = null;
     });
 
