@@ -707,16 +707,30 @@
       }
     });
 
-    demoTripBtn.addEventListener('click', () => {
+    demoTripBtn.addEventListener('click', async () => {
+      if (demoTripBtn.disabled) return;
       exitViewingSavedTrip();
       recoveryBanner.classList.add('hidden');
       Storage.clearActiveTrip();
       liveGapRoutes.clear();
       mapCtrl.clearRoute();
       mapCtrl.enableAutoFollow();
-      tracker.startDemoTrip();
+
+      let roadLoop = null;
+      if (Routing && tracker.lastKnownPosition) {
+        demoTripBtn.disabled = true;
+        U.showToast('Finding nearby roads for demo…', 1600);
+        roadLoop = await Routing.buildDemoRoadLoop(
+          tracker.lastKnownPosition.lat,
+          tracker.lastKnownPosition.lng
+        );
+        demoTripBtn.disabled = false;
+        if (tracker.state !== 'idle') return;
+      }
+
+      tracker.startDemoTrip(roadLoop);
       updateTripNotification(tracker.getTelemetry(), true);
-      U.showToast('Demo simulation started');
+      U.showToast(roadLoop ? 'Demo started on nearby roads' : 'Demo simulation started');
     });
 
     pauseResumeBtn.addEventListener('click', () => {

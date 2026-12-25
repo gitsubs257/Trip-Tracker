@@ -4,23 +4,19 @@
 
   const { haversineDistance, computeBearing, defaultTripName, uid } = global.WP_Utils;
 
-  // Scenic road loop around Cubbon Park / Vidhana Soudha / MG Road, Bengaluru (used as fallback if no GPS fix yet)
+  // Real road-snapped loop around MG Road / Cubbon Road / St Marks Road / Kasturba Road, Bengaluru (offline fallback)
   const DEFAULT_DEMO_LOOP = [
-    [12.9763, 77.5929],
-    [12.9776, 77.5912],
-    [12.9792, 77.5906],
-    [12.9804, 77.5919],
-    [12.9809, 77.5944],
-    [12.9806, 77.5971],
-    [12.9794, 77.5994],
-    [12.9778, 77.6012],
-    [12.9759, 77.6020],
-    [12.9742, 77.6009],
-    [12.9730, 77.5988],
-    [12.9727, 77.5960],
-    [12.9738, 77.5939],
-    [12.9751, 77.5927],
-    [12.9763, 77.5929]
+    [12.97582, 77.59864], [12.97600, 77.59844], [12.97466, 77.59661], [12.97388, 77.59699],
+    [12.97355, 77.59737], [12.97347, 77.59766], [12.97362, 77.59938], [12.97331, 77.59938],
+    [12.97316, 77.59971], [12.97309, 77.60103], [12.97327, 77.60133], [12.97674, 77.60179],
+    [12.97931, 77.60242], [12.97724, 77.60880], [12.97506, 77.60804], [12.97542, 77.60656],
+    [12.97597, 77.60430], [12.97448, 77.60404], [12.97411, 77.60407], [12.97278, 77.60581],
+    [12.97229, 77.60552], [12.97193, 77.60474], [12.97180, 77.60444], [12.97234, 77.60415],
+    [12.97284, 77.60331], [12.97297, 77.60153], [12.97277, 77.60126], [12.97034, 77.60075],
+    [12.97113, 77.59798], [12.97136, 77.59797], [12.97237, 77.59878], [12.97284, 77.59919],
+    [12.97338, 77.59935], [12.97320, 77.59950], [12.97310, 77.60070], [12.97309, 77.60107],
+    [12.97327, 77.60133], [12.97580, 77.60167], [12.97650, 77.60082], [12.97662, 77.59950],
+    [12.97657, 77.59923], [12.97608, 77.59855], [12.97588, 77.59870], [12.97582, 77.59864]
   ];
 
   // Filter thresholds to suppress stationary GPS jitter while remaining responsive
@@ -171,7 +167,7 @@
       return true;
     }
 
-    startDemoTrip() {
+    startDemoTrip(customRoadLoop = null) {
       this._resetData();
       this.isDemo = true;
       this.tripId = uid();
@@ -182,16 +178,9 @@
       this.segments = [[]];
       this.needsNewSegment = false;
 
-      // Center demo loop around user's known GPS point if available, else default Cubbon Park loop
-      if (this.lastKnownPosition) {
-        const baseLat = this.lastKnownPosition.lat;
-        const baseLng = this.lastKnownPosition.lng;
-        const origLat = DEFAULT_DEMO_LOOP[0][0];
-        const origLng = DEFAULT_DEMO_LOOP[0][1];
-        this.demoPath = DEFAULT_DEMO_LOOP.map(([lat, lng]) => [
-          baseLat + (lat - origLat),
-          baseLng + (lng - origLng)
-        ]);
+      // Always follow a real road path (either OSRM loop around user's location or verified Bengaluru fallback)
+      if (Array.isArray(customRoadLoop) && customRoadLoop.length >= 6) {
+        this.demoPath = customRoadLoop.map((p) => [p[0], p[1]]);
       } else {
         this.demoPath = DEFAULT_DEMO_LOOP.map((p) => [...p]);
       }

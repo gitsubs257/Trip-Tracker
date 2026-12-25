@@ -23,6 +23,7 @@
   const inflightMap = new Map();
   const gapCache = new Map();
   const gapInflight = new Map();
+  const demoLoopCache = new Map();
 
   function setBounded(map, key, value, limit) {
     if (map.size >= limit && !map.has(key)) {
@@ -455,12 +456,54 @@
     });
   }
 
+  /** Build a real drivable road loop around (centerLat, centerLng) for Demo mode */
+  async function buildDemoRoadLoop(centerLat, centerLng) {
+    if (!Number.isFinite(centerLat) || !Number.isFinite(centerLng)) return null;
+    const key = `${centerLat.toFixed(3)},${centerLng.toFixed(3)}`;
+    if (demoLoopCache.has(key)) return demoLoopCache.get(key);
+
+    const dLat = 0.0045; // ~500m
+    const dLng = dLat / Math.max(0.2, Math.cos((centerLat * Math.PI) / 180));
+    const candidates = [
+      [
+        [centerLat, centerLng],
+        [centerLat + dLat, centerLng + dLng * 0.6],
+        [centerLat + dLat * 0.1, centerLng + dLng * 1.15],
+        [centerLat - dLat * 0.7, centerLng + dLng * 0.3],
+        [centerLat, centerLng]
+      ],
+      // Fallback for linear highways / rural roads: clean ~1 km out-and-back
+      [
+        [centerLat, centerLng],
+        [centerLat + dLat * 2.0, centerLng + dLng * 1.2],
+        [centerLat, centerLng]
+      ]
+    ];
+
+    for (const wps of candidates) {
+      const coordStr = wps.map(([la, ln]) => `${ln.toFixed(6)},${la.toFixed(6)}`).join(';');
+      const url = `${OSRM_BASE}/route/v1/driving/${coordStr}?overview=full&geometries=geojson&steps=false`;
+      const data = await fetchJsonWithTimeout(url, 5000);
+      const route = data && data.code === 'Ok' ? data.routes?.[0] : null;
+      const coords = route?.geometry?.coordinates;
+      const dist = Number(route?.distance) || 0;
+      if (Array.isArray(coords) && coords.length >= 6 && dist >= 400 && dist <= 25000) {
+        const loop = coords.map(([lng, lat]) => [lat, lng]);
+        setBounded(demoLoopCache, key, loop, 16);
+        return loop;
+      }
+    }
+
+    return null;
+  }
+
   global.WP_Routing = {
     GAP_ROUTE_THRESHOLD_M,
     hasLargeGap,
     routePair,
     snapSegmentsToRoads,
     applyLiveGaps,
-    sumSegmentDistance
+    sumSegmentDistance,
+    buildDemoRoadLoop
   };
 })(window);
