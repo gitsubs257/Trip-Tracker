@@ -8,7 +8,7 @@
   const REQUEST_TIMEOUT_MS = 8500;
 
   // Consecutive GPS points farther apart than this are routed along real roads
-  const GAP_ROUTE_THRESHOLD_M = 120;
+  const GAP_ROUTE_THRESHOLD_M = 65;
   // Minimum point spacing when thinning dense GPS traces before map-matching
   const MATCH_THIN_M = 18;
   // Keep URLs compact and well within OSRM public server limits
@@ -263,8 +263,9 @@
       const radiusStr = chunk
         .map((p) => {
           const acc = Number(p.acc);
-          const r = Number.isFinite(acc) && acc > 0 ? acc : 22;
-          return Math.max(15, Math.min(45, Math.round(r)));
+          const r = Number.isFinite(acc) && acc > 0 ? acc : 25;
+          // Public OSRM rejects radiuses > ~35m with HTTP 400 TooBig
+          return Math.max(20, Math.min(35, Math.round(r)));
         })
         .join(';');
 
@@ -272,6 +273,7 @@
       const data = await fetchJsonWithTimeout(url);
 
       let chunkOut = chunk;
+      let chunkMatched = false;
       if (data && data.code === 'Ok' && Array.isArray(data.matchings) && data.matchings.length === 1) {
         const m = data.matchings[0];
         const coords = m.geometry?.coordinates;
@@ -285,6 +287,16 @@
           matchDist <= chunkRawDist * 2.0
         ) {
           chunkOut = interpolateRoadPoints(coords, chunk[0], chunk[chunk.length - 1]);
+          chunkMatched = true;
+          anyMatched = true;
+        }
+      }
+
+      // If /match fails (NoMatch, NoSegment, or split matchings), route along roads between points
+      if (!chunkMatched && chunk.length <= MAX_ROUTE_WAYPOINTS) {
+        const routed = await routeWaypoints(chunk);
+        if (routed && routed.routed && Array.isArray(routed.points) && routed.points.length >= 2) {
+          chunkOut = routed.points;
           anyMatched = true;
         }
       }
