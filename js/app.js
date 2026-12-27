@@ -425,6 +425,107 @@
       }
     }
 
+    // ===== History Helpers: Most-Travelled Speed & Mini Route Map =====
+    function getTripTypicalSpeedMps(trip) {
+      if (!trip) return 0;
+      if (Number.isFinite(trip.typicalSpeedMps) && trip.typicalSpeedMps > 0) {
+        return trip.typicalSpeedMps;
+      }
+      if (Array.isArray(trip.segments) && trip.segments.length > 0) {
+        const computed = U.computeMostTravelledSpeed(trip.segments, trip.avgSpeedMps || 0);
+        if (computed > 0) return computed;
+      }
+      return Math.max(0, Number(trip.avgSpeedMps) || 0);
+    }
+
+    function normalizePreviewSegs(trip) {
+      if (Array.isArray(trip.previewSegments) && trip.previewSegments.length > 0) {
+        return trip.previewSegments
+          .map((seg) => seg
+            .filter((p) => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+            .map((p) => ({ lat: p[0], lng: p[1] })))
+          .filter((s) => s.length > 0);
+      }
+      if (Array.isArray(trip.segments) && trip.segments.length > 0) {
+        return U.buildPreviewSegments(trip.segments, 64)
+          .map((seg) => seg.map((p) => ({ lat: p[0], lng: p[1] })))
+          .filter((s) => s.length > 0);
+      }
+      return [];
+    }
+
+    function renderMiniRouteSvg(trip) {
+      const segs = normalizePreviewSegs(trip);
+      const allPts = segs.flat();
+      if (allPts.length < 2) {
+        return `
+          <div class="trip-map-empty">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"></polygon>
+              <line x1="9" y1="3" x2="9" y2="18"></line>
+              <line x1="15" y1="6" x2="15" y2="21"></line>
+            </svg>
+            <span>Tap to view map</span>
+          </div>`;
+      }
+
+      const W = 280;
+      const H = 104;
+      const PAD = 14;
+      let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity;
+      for (const p of allPts) {
+        if (p.lat < minLat) minLat = p.lat;
+        if (p.lat > maxLat) maxLat = p.lat;
+        if (p.lng < minLng) minLng = p.lng;
+        if (p.lng > maxLng) maxLng = p.lng;
+      }
+      const midLat = (minLat + maxLat) / 2;
+      const cosLat = Math.max(0.2, Math.cos((midLat * Math.PI) / 180));
+      const spanX = Math.max(1e-5, (maxLng - minLng) * cosLat);
+      const spanY = Math.max(1e-5, maxLat - minLat);
+      const scale = Math.min((W - PAD * 2) / spanX, (H - PAD * 2) / spanY);
+      const drawW = spanX * scale;
+      const drawH = spanY * scale;
+      const offX = (W - drawW) / 2;
+      const offY = (H - drawH) / 2;
+
+      const project = (p) => ({
+        x: (offX + (p.lng - minLng) * cosLat * scale).toFixed(1),
+        y: (offY + (maxLat - p.lat) * scale).toFixed(1)
+      });
+
+      const paths = [];
+      const connectors = [];
+      segs.forEach((seg, idx) => {
+        if (seg.length >= 2) {
+          const ptsStr = seg.map((p) => {
+            const q = project(p);
+            return `${q.x},${q.y}`;
+          }).join(' ');
+          paths.push(`<polyline class="trip-map-glow" points="${ptsStr}" />`);
+          paths.push(`<polyline class="trip-map-line" points="${ptsStr}" />`);
+        }
+        if (idx > 0 && segs[idx - 1].length > 0) {
+          const a = project(segs[idx - 1][segs[idx - 1].length - 1]);
+          const b = project(seg[0]);
+          connectors.push(`<line class="trip-map-gap" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" />`);
+        }
+      });
+
+      const start = project(segs[0][0]);
+      const lastSeg = segs[segs.length - 1];
+      const end = project(lastSeg[lastSeg.length - 1]);
+
+      return `
+        <svg class="trip-map-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+          ${connectors.join('')}
+          ${paths.join('')}
+          <circle class="trip-map-pin-start" cx="${start.x}" cy="${start.y}" r="4.5" />
+          <circle class="trip-map-pin-end" cx="${end.x}" cy="${end.y}" r="4.5" />
+        </svg>
+        <span class="trip-map-badge">View Map</span>`;
+    }
+
     // ===== History Rendering =====
     function renderHistory() {
       const trips = Storage.getTrips();
@@ -461,7 +562,9 @@
 
       historyList.innerHTML = trips.map((trip) => {
         const dist = U.metersToDisplayDistance(trip.distanceM, currentUnit).toFixed(2);
-        const avg = U.mpsToDisplaySpeed(trip.avgSpeedMps, currentUnit).toFixed(1);
+        const top = U.mpsToDisplaySpeed(trip.maxSpeedMps, currentUnit).toFixed(1);
+        const typical = U.mpsToDisplaySpeed(getTripTypicalSpeedMps(trip), currentUnit).toFixed(1);
+        const calcAvg = U.mpsToDisplaySpeed(trip.avgSpeedMps, currentUnit).toFixed(1);
         const dur = U.formatDuration(trip.movingMs);
         const tag = trip.isDemo ? '<span class="trip-tag">Demo</span>' : '';
         return `
@@ -473,14 +576,21 @@
               </div>
               ${tag}
             </div>
-            <div class="trip-card-stats">
+            <button type="button" class="trip-card-map" data-action="view" aria-label="View ${U.escapeHtml(trip.name || 'Saved Trip')} on map">
+              ${renderMiniRouteSvg(trip)}
+            </button>
+            <div class="trip-card-stats trip-card-stats-grid">
+              <div class="trip-card-stat">
+                <span>Top Speed</span>
+                <strong class="mono-num trip-stat-top">${top} ${spdLbl}</strong>
+              </div>
+              <div class="trip-card-stat" title="Most travelled speed while moving (calculated avg: ${calcAvg} ${spdLbl})">
+                <span>Avg Speed</span>
+                <strong class="mono-num trip-stat-typical">${typical} ${spdLbl}</strong>
+              </div>
               <div class="trip-card-stat">
                 <span>Distance</span>
                 <strong class="mono-num">${dist} ${distLbl}</strong>
-              </div>
-              <div class="trip-card-stat">
-                <span>Avg Speed</span>
-                <strong class="mono-num">${avg} ${spdLbl}</strong>
               </div>
               <div class="trip-card-stat">
                 <span>Time</span>
@@ -523,11 +633,9 @@
         activeSummaryRoad.distanceM > (trip.distanceM || 0)
       );
       const distM = useRoadDist ? activeSummaryRoad.distanceM : trip.distanceM;
-      const avgMps = useRoadDist && trip.movingMs > 1000
-        ? distM / (trip.movingMs / 1000)
-        : trip.avgSpeedMps;
+      const typicalMps = getTripTypicalSpeedMps(trip);
       sumDist.textContent = `${U.metersToDisplayDistance(distM, currentUnit).toFixed(2)} ${dstLbl}`;
-      sumAvg.textContent = `${U.mpsToDisplaySpeed(avgMps, currentUnit).toFixed(1)} ${spdLbl}`;
+      sumAvg.textContent = `${U.mpsToDisplaySpeed(typicalMps, currentUnit).toFixed(1)} ${spdLbl}`;
       sumMax.textContent = `${U.mpsToDisplaySpeed(trip.maxSpeedMps, currentUnit).toFixed(1)} ${spdLbl}`;
       sumDuration.textContent = U.formatDuration(trip.movingMs);
       sumPaused.textContent = U.formatDuration(trip.pausedMs);

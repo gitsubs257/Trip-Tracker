@@ -2,7 +2,14 @@
 (function (global) {
   'use strict';
 
-  const { haversineDistance, computeBearing, defaultTripName, uid } = global.WP_Utils;
+  const {
+    haversineDistance,
+    computeBearing,
+    defaultTripName,
+    uid,
+    computeMostTravelledSpeed,
+    buildPreviewSegments
+  } = global.WP_Utils;
 
   // Real road-snapped loop around MG Road / Cubbon Road / St Marks Road / Kasturba Road, Bengaluru (offline fallback)
   const DEFAULT_DEMO_LOOP = [
@@ -290,6 +297,8 @@
       const avgSpeedMps = movingMs > 1000 ? this.distanceM / (movingMs / 1000) : 0;
 
       const cleanSegments = this.segments.filter((seg) => seg.length > 0);
+      const typicalSpeedMps = computeMostTravelledSpeed(cleanSegments, avgSpeedMps);
+      const previewSegments = buildPreviewSegments(cleanSegments, 64);
       const completedTrip = {
         id: this.tripId || uid(),
         name: this.tripName || defaultTripName(this.startedAt || now, this.isDemo),
@@ -300,8 +309,10 @@
         movingMs,
         pausedMs,
         avgSpeedMps,
+        typicalSpeedMps,
         maxSpeedMps: this.maxSpeedMps,
         pointCount: this.totalPoints,
+        previewSegments,
         segments: cleanSegments
       };
 

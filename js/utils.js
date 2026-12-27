@@ -197,6 +197,96 @@ ${trkSegsXml}
     return div.innerHTML;
   }
 
+  /** Compute the speed (m/s) the vehicle spent the most time travelling at (5 km/h mode bucket) */
+  function computeMostTravelledSpeed(segments, fallbackMps = 0) {
+    const segs = Array.isArray(segments) ? segments : [];
+    const bins = new Map(); // binIdx -> { weight, weightedSum }
+    const BIN_SIZE_KMH = 5;
+
+    for (const seg of segs) {
+      if (!Array.isArray(seg) || seg.length === 0) continue;
+      for (let i = 0; i < seg.length; i++) {
+        const pt = seg[i];
+        if (!pt || !Number.isFinite(pt.lat) || !Number.isFinite(pt.lng)) continue;
+
+        let speedMps = pt.speed != null && Number.isFinite(Number(pt.speed))
+          ? Number(pt.speed)
+          : null;
+        let weight = 1;
+
+        if (i > 0) {
+          const prev = seg[i - 1];
+          const dtSec = prev && Number.isFinite(pt.ts) && Number.isFinite(prev.ts)
+            ? (pt.ts - prev.ts) / 1000
+            : NaN;
+          if (Number.isFinite(dtSec) && dtSec > 0) {
+            weight = Math.min(15, Math.max(0.5, dtSec));
+          }
+          if (speedMps == null && prev && Number.isFinite(dtSec) && dtSec >= 0.2 && dtSec <= 60) {
+            speedMps = haversineDistance(prev.lat, prev.lng, pt.lat, pt.lng) / dtSec;
+          }
+        }
+
+        // Ignore stops (< ~2.2 km/h) and unrealistic spikes (> 324 km/h)
+        if (speedMps == null || !Number.isFinite(speedMps) || speedMps < 0.6 || speedMps > 90) {
+          continue;
+        }
+
+        const kmh = speedMps * 3.6;
+        const bin = Math.floor(kmh / BIN_SIZE_KMH);
+        const cur = bins.get(bin) || { weight: 0, weightedSum: 0 };
+        cur.weight += weight;
+        cur.weightedSum += speedMps * weight;
+        bins.set(bin, cur);
+      }
+    }
+
+    let best = null;
+    for (const bucket of bins.values()) {
+      if (!best || bucket.weight > best.weight) {
+        best = bucket;
+      }
+    }
+    if (best && best.weight > 0) {
+      return best.weightedSum / best.weight;
+    }
+    return Math.max(0, Number(fallbackMps) || 0);
+  }
+
+  /** Produce a tiny simplified [[lat, lng], ...] preview per segment (< 1KB) for History mini-maps */
+  function buildPreviewSegments(segments, maxTotalPoints = 64) {
+    const valid = (Array.isArray(segments) ? segments : [])
+      .filter((s) => Array.isArray(s) && s.length > 0);
+    if (!valid.length) return [];
+
+    const total = valid.reduce((sum, s) => sum + s.length, 0);
+    const out = [];
+
+    for (const seg of valid) {
+      const share = Math.max(2, Math.round((seg.length / total) * maxTotalPoints));
+      if (seg.length <= share) {
+        out.push(seg.map((p) => [
+          Number(Number(p.lat).toFixed(5)),
+          Number(Number(p.lng).toFixed(5))
+        ]));
+      } else {
+        const picked = [];
+        for (let i = 0; i < share; i++) {
+          const idx = i === share - 1
+            ? seg.length - 1
+            : Math.round((i / (share - 1)) * (seg.length - 1));
+          const p = seg[idx];
+          picked.push([
+            Number(Number(p.lat).toFixed(5)),
+            Number(Number(p.lng).toFixed(5))
+          ]);
+        }
+        out.push(picked);
+      }
+    }
+    return out;
+  }
+
   global.WP_Utils = {
     haversineDistance,
     computeBearing,
@@ -215,6 +305,8 @@ ${trkSegsXml}
     downloadFile,
     sanitizeFilename,
     showToast,
-    escapeHtml
+    escapeHtml,
+    computeMostTravelledSpeed,
+    buildPreviewSegments
   };
 })(window);

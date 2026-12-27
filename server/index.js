@@ -324,6 +324,95 @@ function sanitizeSegments(segments) {
   return out;
 }
 
+function haversineMeters(lat1, lng1, lat2, lng2) {
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+    Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function computeMostTravelledSpeedMps(segments, fallbackMps = 0) {
+  const segs = Array.isArray(segments) ? segments : [];
+  const bins = new Map();
+  const BIN_SIZE_KMH = 5;
+
+  for (const seg of segs) {
+    if (!Array.isArray(seg) || seg.length === 0) continue;
+    for (let i = 0; i < seg.length; i++) {
+      const pt = seg[i];
+      if (!pt || !Number.isFinite(pt.lat) || !Number.isFinite(pt.lng)) continue;
+      let speedMps = pt.speed != null && Number.isFinite(Number(pt.speed))
+        ? Number(pt.speed)
+        : null;
+      let weight = 1;
+
+      if (i > 0) {
+        const prev = seg[i - 1];
+        const dtSec = prev && Number.isFinite(pt.ts) && Number.isFinite(prev.ts)
+          ? (pt.ts - prev.ts) / 1000
+          : NaN;
+        if (Number.isFinite(dtSec) && dtSec > 0) {
+          weight = Math.min(15, Math.max(0.5, dtSec));
+        }
+        if (speedMps == null && prev && Number.isFinite(dtSec) && dtSec >= 0.2 && dtSec <= 60) {
+          speedMps = haversineMeters(prev.lat, prev.lng, pt.lat, pt.lng) / dtSec;
+        }
+      }
+
+      if (speedMps == null || !Number.isFinite(speedMps) || speedMps < 0.6 || speedMps > 90) {
+        continue;
+      }
+
+      const bin = Math.floor((speedMps * 3.6) / BIN_SIZE_KMH);
+      const cur = bins.get(bin) || { weight: 0, weightedSum: 0 };
+      cur.weight += weight;
+      cur.weightedSum += speedMps * weight;
+      bins.set(bin, cur);
+    }
+  }
+
+  let best = null;
+  for (const b of bins.values()) {
+    if (!best || b.weight > best.weight) best = b;
+  }
+  return best && best.weight > 0 ? best.weightedSum / best.weight : Math.max(0, Number(fallbackMps) || 0);
+}
+
+function buildPreviewSegments(segments, maxTotalPoints = 64) {
+  const valid = (Array.isArray(segments) ? segments : []).filter((s) => Array.isArray(s) && s.length > 0);
+  if (!valid.length) return [];
+  const total = valid.reduce((sum, s) => sum + s.length, 0);
+  const out = [];
+
+  for (const seg of valid) {
+    const share = Math.max(2, Math.round((seg.length / total) * maxTotalPoints));
+    if (seg.length <= share) {
+      out.push(seg.map((p) => [
+        Number(Number(p.lat).toFixed(5)),
+        Number(Number(p.lng).toFixed(5))
+      ]));
+    } else {
+      const picked = [];
+      for (let i = 0; i < share; i++) {
+        const idx = i === share - 1
+          ? seg.length - 1
+          : Math.round((i / (share - 1)) * (seg.length - 1));
+        const p = seg[idx];
+        picked.push([
+          Number(Number(p.lat).toFixed(5)),
+          Number(Number(p.lng).toFixed(5))
+        ]);
+      }
+      out.push(picked);
+    }
+  }
+  return out;
+}
+
 function sanitizeTrip(raw, userId) {
   if (!raw || typeof raw !== 'object') return null;
   const id = String(raw.id || '').trim().slice(0, 80);
@@ -331,6 +420,9 @@ function sanitizeTrip(raw, userId) {
 
   const segments = sanitizeSegments(raw.segments);
   const pointCount = segments.reduce((sum, s) => sum + s.length, 0);
+  const avgSpeedMps = Math.max(0, toFiniteNumber(raw.avgSpeedMps, 0));
+  const typicalSpeedMps = computeMostTravelledSpeedMps(segments, avgSpeedMps);
+  const previewSegments = buildPreviewSegments(segments, 64);
 
   return {
     id,
@@ -342,9 +434,11 @@ function sanitizeTrip(raw, userId) {
     distanceM: Math.max(0, toFiniteNumber(raw.distanceM, 0)),
     movingMs: Math.max(0, toFiniteNumber(raw.movingMs, 0)),
     pausedMs: Math.max(0, toFiniteNumber(raw.pausedMs, 0)),
-    avgSpeedMps: Math.max(0, toFiniteNumber(raw.avgSpeedMps, 0)),
+    avgSpeedMps,
+    typicalSpeedMps,
     maxSpeedMps: Math.max(0, toFiniteNumber(raw.maxSpeedMps, 0)),
     pointCount,
+    previewSegments,
     segments,
     updatedAt: Date.now()
   };
@@ -509,15 +603,52 @@ app.post('/api/auth/logout', async (req, res) => {
 // ===== Trip Routes (Strictly Per-User) =====
 app.get('/api/trips', requireDb, requireAuth, async (req, res) => {
   try {
-    // Lightweight projection: omit heavy GPS segments array until a trip is opened/exported
-    const trips = await tripsCollection
+    // Load lightweight metadata first; for legacy trips missing previewSegments or typicalSpeedMps,
+    // compute them once from segments and backfill in background so full segments aren't sent to client.
+    const rawTrips = await tripsCollection
       .find(
         { userId: req.user.id },
-        { projection: { _id: 0, userId: 0, segments: 0 } }
+        { projection: { _id: 0, userId: 0 } }
       )
       .sort({ startedAt: -1 })
       .limit(200)
       .toArray();
+
+    const backfillOps = [];
+    const trips = rawTrips.map((doc) => {
+      const { segments, ...meta } = doc;
+      let needsBackfill = false;
+      const patch = {};
+
+      if (!Array.isArray(meta.previewSegments) || !meta.previewSegments.length) {
+        const preview = buildPreviewSegments(segments, 64);
+        if (preview.length) {
+          meta.previewSegments = preview;
+          patch.previewSegments = preview;
+          needsBackfill = true;
+        }
+      }
+      if (!Number.isFinite(meta.typicalSpeedMps)) {
+        const typical = computeMostTravelledSpeedMps(segments, meta.avgSpeedMps);
+        meta.typicalSpeedMps = typical;
+        patch.typicalSpeedMps = typical;
+        needsBackfill = true;
+      }
+      if (needsBackfill && meta.id) {
+        backfillOps.push({
+          updateOne: {
+            filter: { userId: req.user.id, id: meta.id },
+            update: { $set: patch }
+          }
+        });
+      }
+      return meta;
+    });
+
+    if (backfillOps.length) {
+      tripsCollection.bulkWrite(backfillOps, { ordered: false }).catch(() => {});
+    }
+
     res.json({ ok: true, trips });
   } catch (err) {
     console.error('[GET /api/trips]', err.message);
