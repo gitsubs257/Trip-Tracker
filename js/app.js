@@ -717,20 +717,23 @@
       mapCtrl.enableAutoFollow();
 
       let roadLoop = null;
-      if (Routing && tracker.lastKnownPosition) {
+      if (Routing) {
         demoTripBtn.disabled = true;
-        U.showToast('Finding nearby roads for demo…', 1600);
-        roadLoop = await Routing.buildDemoRoadLoop(
-          tracker.lastKnownPosition.lat,
-          tracker.lastKnownPosition.lng
-        );
+        const centerLat = tracker.lastKnownPosition ? tracker.lastKnownPosition.lat : 12.97582;
+        const centerLng = tracker.lastKnownPosition ? tracker.lastKnownPosition.lng : 77.59864;
+        U.showToast(tracker.lastKnownPosition ? 'Finding nearby roads for demo…' : 'Loading real road route for demo…', 1600);
+        roadLoop = await Routing.buildDemoRoadLoop(centerLat, centerLng);
         demoTripBtn.disabled = false;
         if (tracker.state !== 'idle') return;
       }
 
       tracker.startDemoTrip(roadLoop);
       updateTripNotification(tracker.getTelemetry(), true);
-      U.showToast(roadLoop ? 'Demo started on nearby roads' : 'Demo simulation started');
+      U.showToast(
+        roadLoop
+          ? (tracker.lastKnownPosition ? 'Demo started on nearby roads' : 'Demo started on real roads')
+          : 'Demo simulation started'
+      );
     });
 
     pauseResumeBtn.addEventListener('click', () => {

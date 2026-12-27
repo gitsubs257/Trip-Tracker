@@ -558,6 +558,45 @@
       }
     }
 
+    _collectDemoVertices(prevDist, nextDist) {
+      if (!this.demoTotalLen || nextDist <= prevDist) return [];
+      const out = [];
+      let d = prevDist;
+      const stepEnd = Math.min(nextDist, prevDist + this.demoTotalLen);
+      let cursor = ((d % this.demoTotalLen) + this.demoTotalLen) % this.demoTotalLen;
+      let traveled = 0;
+      const span = stepEnd - d;
+
+      // Walk leg boundaries crossed in this step so sharp turns never cut corners
+      let idx = 0;
+      let accum = 0;
+      while (idx < this.demoLegDistances.length && accum + this.demoLegDistances[idx] <= cursor) {
+        accum += this.demoLegDistances[idx];
+        idx += 1;
+      }
+      while (traveled < span && out.length < 16) {
+        const legLen = this.demoLegDistances[idx % this.demoLegDistances.length] || 0;
+        const distToLegEnd = legLen - (cursor - accum);
+        if (distToLegEnd > 0 && traveled + distToLegEnd < span) {
+          const vIdx = (idx + 1) % this.demoPath.length;
+          const v = this.demoPath[vIdx];
+          if (v) out.push({ lat: v[0], lng: v[1] });
+          traveled += distToLegEnd;
+          accum += legLen;
+          cursor = accum;
+          idx += 1;
+          if (idx >= this.demoLegDistances.length) {
+            idx = 0;
+            accum = 0;
+            cursor = 0;
+          }
+        } else {
+          break;
+        }
+      }
+      return out;
+    }
+
     _startDemoLoop() {
       this._stopDemoLoop();
       this.demoLastTickMs = Date.now();
@@ -574,9 +613,13 @@
         const targetSpeedMps = Math.max(4.5, cruiseKmh / 3.6);
 
         // Advance exact physical distance = speed * dt so distance, avg speed & speedometer always agree!
+        const prevDist = this.demoDistAlong;
         const stepDist = this.lastPoint ? targetSpeedMps * dtSec : 0;
         this.demoDistAlong += stepDist;
 
+        const corners = this.lastPoint && !this.needsNewSegment
+          ? this._collectDemoVertices(prevDist, this.demoDistAlong)
+          : [];
         const sampled = this._sampleDemoPoint(this.demoDistAlong);
         const pt = {
           lat: sampled.lat,
@@ -603,7 +646,17 @@
           isNewSeg = true;
         }
         if (!this.segments.length) this.segments.push([]);
-        this.segments[this.segments.length - 1].push(pt);
+        const activeSeg = this.segments[this.segments.length - 1];
+
+        // Emit any road corner vertices passed between ticks so Demo hugs every turn
+        for (const cv of corners) {
+          const cornerPt = { lat: cv.lat, lng: cv.lng, alt: pt.alt, acc: 5, ts: now, speed: targetSpeedMps };
+          activeSeg.push(cornerPt);
+          this.totalPoints += 1;
+          this.onPoint(cornerPt, false);
+        }
+
+        activeSeg.push(pt);
         this.lastPoint = pt;
         this.totalPoints += 1;
 

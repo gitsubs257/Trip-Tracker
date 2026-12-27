@@ -1,5 +1,5 @@
-const CACHE_NAME = 'waypulse-v10';
-const RUNTIME_CACHE = 'waypulse-runtime-v10';
+const CACHE_NAME = 'waypulse-v11';
+const RUNTIME_CACHE = 'waypulse-runtime-v11';
 
 const APP_SHELL = [
   '/',
@@ -10,8 +10,8 @@ const APP_SHELL = [
   '/js/storage.js?v=9',
   '/js/speedometer.js?v=9',
   '/js/map.js?v=9',
-  '/js/tracker.js?v=9',
-  '/js/app.js?v=9',
+  '/js/tracker.js?v=11',
+  '/js/app.js?v=11',
   '/manifest.json',
   '/icons/icon.svg',
   '/icons/icon-192.png',
