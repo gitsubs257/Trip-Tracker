@@ -198,7 +198,7 @@
         if (!viewingSavedTrip) {
           mapCtrl.appendPoint(pt, isNewSeg);
         }
-        // If GPS slept/jumped > 120m during a real trip, snap that gap onto actual roads
+        // If GPS slept/jumped > GAP_ROUTE_THRESHOLD_M (65m) during a real trip, snap that gap onto actual roads
         if (!tracker.isDemo && !isNewSeg && Routing && tracker.segments.length) {
           const segIdx = tracker.segments.length - 1;
           const seg = tracker.segments[segIdx];
@@ -1117,6 +1117,51 @@
     authInstallBtnGuest.addEventListener('click', promptPwaInstall);
     authInstallBtnUser.addEventListener('click', promptPwaInstall);
 
+    const pendingDeletes = new Map(); // tripId -> { trip, timer }
+
+    function showActionToast(message, actionLabel, onAction, durationMs = 5000) {
+      const container = document.getElementById('toastContainer');
+      if (!container) return () => {};
+      const el = document.createElement('div');
+      el.className = 'toast toast-with-action';
+      const span = document.createElement('span');
+      span.textContent = message;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-action-btn';
+      btn.textContent = actionLabel;
+      el.appendChild(span);
+      el.appendChild(btn);
+      container.appendChild(el);
+
+      let closed = false;
+      const dismiss = () => {
+        if (closed) return;
+        closed = true;
+        el.style.opacity = '0';
+        el.style.transition = 'opacity 0.25s ease';
+        setTimeout(() => el.remove(), 260);
+      };
+      const timer = setTimeout(dismiss, durationMs);
+      btn.addEventListener('click', () => {
+        clearTimeout(timer);
+        dismiss();
+        if (typeof onAction === 'function') onAction();
+      });
+      return () => {
+        clearTimeout(timer);
+        dismiss();
+      };
+    }
+
+    window.addEventListener('pagehide', () => {
+      for (const [id, entry] of pendingDeletes.entries()) {
+        clearTimeout(entry.timer);
+        Storage.commitTripDelete(id);
+      }
+      pendingDeletes.clear();
+    });
+
     historyList.addEventListener('click', async (e) => {
       const btn = e.target.closest('button[data-action]');
       if (!btn) return;
@@ -1144,11 +1189,28 @@
         U.downloadFile(`${U.sanitizeFilename(exportTrip.name)}.gpx`, U.tripToGpx(exportTrip), 'application/gpx+xml');
         U.showToast('GPX file exported');
       } else if (action === 'delete') {
-        Storage.deleteTrip(trip.id);
+        const tripSnapshot = { ...trip };
+        Storage.deleteTrip(trip.id, { skipCloud: true });
         if (viewingSavedTrip?.id === trip.id) exitViewingSavedTrip();
         renderHistory();
         updateProfileStats();
-        U.showToast('Trip removed');
+
+        const timer = setTimeout(() => {
+          pendingDeletes.delete(tripSnapshot.id);
+          Storage.commitTripDelete(tripSnapshot.id);
+        }, 5000);
+        pendingDeletes.set(tripSnapshot.id, { trip: tripSnapshot, timer });
+
+        showActionToast('Trip removed', 'Undo', () => {
+          const pending = pendingDeletes.get(tripSnapshot.id);
+          if (!pending) return;
+          clearTimeout(pending.timer);
+          pendingDeletes.delete(tripSnapshot.id);
+          Storage.restoreTrip(tripSnapshot);
+          renderHistory();
+          updateProfileStats();
+          U.showToast('Trip restored');
+        }, 5000);
       }
     });
 
@@ -1323,8 +1385,15 @@
     // Attempt initial GPS lock cleanly
     tracker.locateOnce();
 
-    // Register lightweight PWA service worker
+    // Register lightweight PWA service worker and prompt user to reload on new versions
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let refreshShown = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController || refreshShown) return;
+        refreshShown = true;
+        showActionToast('App updated', 'Reload', () => location.reload(), 12000);
+      });
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
   });

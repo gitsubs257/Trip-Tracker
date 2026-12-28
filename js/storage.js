@@ -396,6 +396,18 @@
     return trips;
   }
 
+  function handleAuthExpiry(status) {
+    if (status === 401 && currentUser) {
+      currentUser = null;
+      tripDetailCache.clear();
+      updateCloudMessage();
+      emitAuthChange();
+      emitCloudStatus();
+      return true;
+    }
+    return false;
+  }
+
   function updateTripName(tripId, newName) {
     const cleanName = (newName || '').trim();
     const trips = getTrips();
@@ -409,22 +421,51 @@
         apiJson(`/api/trips/${encodeURIComponent(tripId)}`, {
           method: 'PATCH',
           body: JSON.stringify({ name: cleanName })
+        }).then(({ ok, status }) => {
+          if (!ok) handleAuthExpiry(status);
         }).catch(() => {});
       }
     }
     return target;
   }
 
-  function deleteTrip(tripId) {
+  function restoreTrip(trip) {
+    if (!trip || !trip.id) return getTrips();
+    const trips = getTrips();
+    if (!trips.some((t) => t.id === trip.id)) {
+      trips.push(trip);
+      trips.sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
+      setLocalTrips(trips);
+    }
+    if (Array.isArray(trip.segments)) {
+      tripDetailCache.set(trip.id, trip);
+    }
+    return trips;
+  }
+
+  function deleteTrip(tripId, options = {}) {
+    const skipCloud = Boolean(options.skipCloud);
     tripDetailCache.delete(tripId);
     const trips = getTrips().filter((t) => t.id !== tripId);
     setLocalTrips(trips);
-    if (cloudConnected && currentUser) {
+    if (!skipCloud && cloudConnected && currentUser) {
       apiJson(`/api/trips/${encodeURIComponent(tripId)}`, {
         method: 'DELETE'
+      }).then(({ ok, status }) => {
+        if (!ok) handleAuthExpiry(status);
       }).catch(() => {});
     }
     return trips;
+  }
+
+  function commitTripDelete(tripId) {
+    if (cloudConnected && currentUser) {
+      apiJson(`/api/trips/${encodeURIComponent(tripId)}`, {
+        method: 'DELETE'
+      }).then(({ ok, status }) => {
+        if (!ok) handleAuthExpiry(status);
+      }).catch(() => {});
+    }
   }
 
   function clearTrips() {
@@ -460,7 +501,9 @@
     getUser,
     saveTrip,
     updateTripName,
+    restoreTrip,
     deleteTrip,
+    commitTripDelete,
     clearTrips,
     ensureTripDetails,
     saveActiveTrip,

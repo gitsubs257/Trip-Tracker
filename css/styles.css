@@ -2128,3 +2128,24 @@ button {
 .trip-stat-typical {
   color: var(--brand);
 }
+
+/* Interactive action toasts (Undo delete, SW update reload) */
+.toast-with-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  pointer-events: auto;
+}
+.toast-action-btn {
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  background: var(--brand);
+  color: #FFFFFF;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  transition: opacity 0.15s;
+}
+.toast-action-btn:hover {
+  opacity: 0.9;
+}

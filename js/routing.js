@@ -294,7 +294,7 @@
 
       // If /match fails (NoMatch, NoSegment, or split matchings), route along roads between points
       if (!chunkMatched && chunk.length <= MAX_ROUTE_WAYPOINTS) {
-        const routed = await routeWaypoints(chunk);
+        const routed = await routeWaypointBatch(chunk);
         if (routed && routed.routed && Array.isArray(routed.points) && routed.points.length >= 2) {
           chunkOut = routed.points;
           anyMatched = true;

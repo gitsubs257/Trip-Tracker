@@ -29,6 +29,22 @@ app.use((req, res, next) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'geolocation=(self)');
+  res.setHeader(
+    'Content-Security-Policy',
+    [
+      "default-src 'self'",
+      "script-src 'self' https://unpkg.com",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com",
+      "font-src 'self' https://fonts.gstatic.com data:",
+      "img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.fr https://unpkg.com",
+      "connect-src 'self' https://router.project-osrm.org https://tile.openstreetmap.org https://*.tile.openstreetmap.fr",
+      "worker-src 'self'",
+      "manifest-src 'self'",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "frame-ancestors 'none'"
+    ].join('; ')
+  );
   next();
 });
 
@@ -603,50 +619,62 @@ app.post('/api/auth/logout', async (req, res) => {
 // ===== Trip Routes (Strictly Per-User) =====
 app.get('/api/trips', requireDb, requireAuth, async (req, res) => {
   try {
-    // Load lightweight metadata first; for legacy trips missing previewSegments or typicalSpeedMps,
-    // compute them once from segments and backfill in background so full segments aren't sent to client.
-    const rawTrips = await tripsCollection
+    // Phase 1: fetch lightweight metadata only (no raw GPS segments transferred over the wire)
+    const trips = await tripsCollection
       .find(
         { userId: req.user.id },
-        { projection: { _id: 0, userId: 0 } }
+        { projection: { _id: 0, userId: 0, segments: 0 } }
       )
       .sort({ startedAt: -1 })
       .limit(200)
       .toArray();
 
-    const backfillOps = [];
-    const trips = rawTrips.map((doc) => {
-      const { segments, ...meta } = doc;
-      let needsBackfill = false;
-      const patch = {};
+    // Phase 2: only fetch segments for legacy trips missing previewSegments or typicalSpeedMps
+    const missingIds = trips
+      .filter((t) => (!Array.isArray(t.previewSegments) || !t.previewSegments.length) || !Number.isFinite(t.typicalSpeedMps))
+      .map((t) => t.id)
+      .filter(Boolean);
 
-      if (!Array.isArray(meta.previewSegments) || !meta.previewSegments.length) {
-        const preview = buildPreviewSegments(segments, 64);
-        if (preview.length) {
-          meta.previewSegments = preview;
-          patch.previewSegments = preview;
-          needsBackfill = true;
+    if (missingIds.length > 0) {
+      const legacyDocs = await tripsCollection
+        .find(
+          { userId: req.user.id, id: { $in: missingIds } },
+          { projection: { _id: 0, id: 1, avgSpeedMps: 1, segments: 1, previewSegments: 1, typicalSpeedMps: 1 } }
+        )
+        .toArray();
+
+      const legacyById = new Map(legacyDocs.map((d) => [d.id, d]));
+      const backfillOps = [];
+
+      for (const meta of trips) {
+        const legacy = legacyById.get(meta.id);
+        if (!legacy || !Array.isArray(legacy.segments)) continue;
+        const patch = {};
+        if (!Array.isArray(meta.previewSegments) || !meta.previewSegments.length) {
+          const preview = buildPreviewSegments(legacy.segments, 64);
+          if (preview.length) {
+            meta.previewSegments = preview;
+            patch.previewSegments = preview;
+          }
+        }
+        if (!Number.isFinite(meta.typicalSpeedMps)) {
+          const typical = computeMostTravelledSpeedMps(legacy.segments, meta.avgSpeedMps);
+          meta.typicalSpeedMps = typical;
+          patch.typicalSpeedMps = typical;
+        }
+        if (Object.keys(patch).length > 0) {
+          backfillOps.push({
+            updateOne: {
+              filter: { userId: req.user.id, id: meta.id },
+              update: { $set: patch }
+            }
+          });
         }
       }
-      if (!Number.isFinite(meta.typicalSpeedMps)) {
-        const typical = computeMostTravelledSpeedMps(segments, meta.avgSpeedMps);
-        meta.typicalSpeedMps = typical;
-        patch.typicalSpeedMps = typical;
-        needsBackfill = true;
-      }
-      if (needsBackfill && meta.id) {
-        backfillOps.push({
-          updateOne: {
-            filter: { userId: req.user.id, id: meta.id },
-            update: { $set: patch }
-          }
-        });
-      }
-      return meta;
-    });
 
-    if (backfillOps.length) {
-      tripsCollection.bulkWrite(backfillOps, { ordered: false }).catch(() => {});
+      if (backfillOps.length > 0) {
+        tripsCollection.bulkWrite(backfillOps, { ordered: false }).catch(() => {});
+      }
     }
 
     res.json({ ok: true, trips });
