@@ -1,5 +1,5 @@
-const CACHE_NAME = 'waypulse-v14';
-const RUNTIME_CACHE = 'waypulse-runtime-v14';
+const CACHE_NAME = 'waypulse-v15';
+const RUNTIME_CACHE = 'waypulse-runtime-v15';
 
 const APP_SHELL = [
   '/',
@@ -9,7 +9,7 @@ const APP_SHELL = [
   '/js/routing.js?v=13',
   '/js/storage.js?v=13',
   '/js/speedometer.js?v=9',
-  '/js/map.js?v=9',
+  '/js/map.js?v=15',
   '/js/tracker.js?v=14',
   '/js/app.js?v=14',
   '/manifest.json',
@@ -56,6 +56,7 @@ self.addEventListener('fetch', (event) => {
   if (
     url.pathname.startsWith('/api/') ||
     url.hostname.includes('tile.openstreetmap.org') ||
+    url.hostname.includes('tile.openstreetmap.fr') ||
     url.hostname.includes('basemaps.cartocdn.com') ||
     url.hostname.includes('project-osrm.org')
   ) {

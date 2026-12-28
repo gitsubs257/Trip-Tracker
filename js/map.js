@@ -2,34 +2,53 @@
 (function (global) {
   'use strict';
 
-  // 100% free, zero-API-key basemap layers
+  // 100% free, zero-API-key basemap layers (using OSM-FR mirrors with automatic failover)
   const TILE_LAYERS = {
     voyager: {
-      url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      url: 'https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',
+      fallbackUrls: [
+        'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
+        'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+      ],
       cssClass: 'map-style-standard',
       options: {
-        attribution: '&copy; OpenStreetMap',
+        attribution: '&copy; OpenStreetMap France',
+        subdomains: 'abc',
         maxZoom: 19
       }
     },
     light: {
-      url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      url: 'https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',
+      fallbackUrls: [
+        'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
+        'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+      ],
       cssClass: 'map-style-light',
       options: {
-        attribution: '&copy; OpenStreetMap',
+        attribution: '&copy; OpenStreetMap France',
+        subdomains: 'abc',
         maxZoom: 19
       }
     },
     dark: {
-      url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      url: 'https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',
+      fallbackUrls: [
+        'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
+        'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+      ],
       cssClass: 'map-style-dark',
       options: {
-        attribution: '&copy; OpenStreetMap',
+        attribution: '&copy; OpenStreetMap France',
+        subdomains: 'abc',
         maxZoom: 19
       }
     },
     osm: {
       url: 'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
+      fallbackUrls: [
+        'https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',
+        'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+      ],
       cssClass: 'map-style-osm',
       options: {
         attribution: '&copy; OpenStreetMap &copy; HOT',
@@ -123,6 +142,36 @@
       }
     }
 
+    _attachTileLayer(mapInstance, cfg, fallbackIdx = 0) {
+      const urls = [cfg.url, ...(cfg.fallbackUrls || [])];
+      const url = urls[fallbackIdx] || cfg.url;
+      const opts = url.includes('{s}')
+        ? cfg.options
+        : { ...cfg.options, subdomains: undefined };
+      const layer = L.tileLayer(url, opts).addTo(mapInstance);
+
+      let errorCount = 0;
+      let loadedAny = false;
+      layer.on('tileload', () => {
+        loadedAny = true;
+        errorCount = 0;
+      });
+      layer.on('tileerror', () => {
+        errorCount += 1;
+        // Automatically fail over to the next mirror if primary tiles cannot load
+        if (!loadedAny && errorCount >= 4 && fallbackIdx + 1 < urls.length) {
+          if (mapInstance.hasLayer(layer)) {
+            mapInstance.removeLayer(layer);
+          }
+          const nextLayer = this._attachTileLayer(mapInstance, cfg, fallbackIdx + 1);
+          if (mapInstance === this.map) {
+            this.tileLayer = nextLayer;
+          }
+        }
+      });
+      return layer;
+    }
+
     setStyle(styleKey) {
       const key = TILE_LAYERS[styleKey] ? styleKey : 'voyager';
       this.style = key;
@@ -137,7 +186,7 @@
         mapEl.classList.remove('map-style-standard', 'map-style-light', 'map-style-dark', 'map-style-osm');
         mapEl.classList.add(cfg.cssClass);
       }
-      this.tileLayer = L.tileLayer(cfg.url, cfg.options).addTo(this.map);
+      this.tileLayer = this._attachTileLayer(this.map, cfg, 0);
 
       // Keep route lines bright in dark mode while preserving subtle outer glow
       const lineColor = key === 'dark' ? '#34D399' : '#2563EB';
@@ -471,7 +520,7 @@
       const cfg = TILE_LAYERS[this.style === 'dark' ? 'dark' : 'voyager'];
       el.classList.remove('map-style-standard', 'map-style-light', 'map-style-dark', 'map-style-osm');
       el.classList.add(cfg.cssClass);
-      L.tileLayer(cfg.url, cfg.options).addTo(sMap);
+      this._attachTileLayer(sMap, cfg, 0);
 
       const overlayGroup = L.layerGroup().addTo(sMap);
 
