@@ -38,8 +38,15 @@
       this.onPoint = callbacks.onPoint || (() => {});
       this.onPosition = callbacks.onPosition || (() => {});
       this.onGpsStatus = callbacks.onGpsStatus || (() => {});
+      this.onLocationStatus = callbacks.onLocationStatus || (() => {});
       this.onError = callbacks.onError || (() => {});
       this.onPersist = callbacks.onPersist || (() => {});
+
+      this.locationStatus = 'checking'; // 'checking' | 'ok' | 'off' | 'denied' | 'unsupported'
+      this.locationMonitorId = null;
+      this.locationProbeInFlight = false;
+      this.permissionStatus = null;
+      this.lastGpsErrorToastTs = 0;
 
       this.state = 'idle'; // 'idle' | 'tracking' | 'paused'
       this.isDemo = false;
@@ -108,28 +115,124 @@
       }
     }
 
-    /** Probe user's initial location cleanly on load (without starting a trip) */
-    locateOnce() {
+    _setLocationStatus(status, detail = '') {
+      if (this.locationStatus === status && !detail) return;
+      this.locationStatus = status;
+      this.onLocationStatus(status, detail);
+    }
+
+    /** Probe user's location cleanly (without starting a trip) */
+    locateOnce(forceCenter = true) {
       if (!navigator.geolocation) {
+        this._setLocationStatus('unsupported');
         this.onGpsStatus('unavailable', 'No GPS');
         return;
       }
-      this.onGpsStatus('searching', 'Locating');
+      if (this.locationProbeInFlight) return;
+      this.locationProbeInFlight = true;
+      if (this.locationStatus === 'checking') {
+        this.onGpsStatus('searching', 'Locating');
+      }
       navigator.geolocation.getCurrentPosition(
         (pos) => {
+          this.locationProbeInFlight = false;
           const { latitude, longitude, accuracy, heading, altitude } = pos.coords;
           this.lastKnownPosition = { lat: latitude, lng: longitude, accuracy, heading, altitude };
           this.accuracyM = accuracy;
           this.altitudeM = altitude;
           this.headingDeg = heading;
+          this.lastGpsEventTs = Date.now();
+          this._setLocationStatus('ok');
           this._emitGpsQuality(accuracy);
-          this.onPosition({ lat: latitude, lng: longitude, accuracy, heading, altitude, forceCenter: true });
+          this.onPosition({ lat: latitude, lng: longitude, accuracy, heading, altitude, forceCenter });
+          // If a trip was started while GPS was off, resume watching immediately
+          if (this.state === 'tracking' && !this.isDemo && this.watchId == null) {
+            this._startGpsWatch();
+          }
         },
-        () => {
-          this.onGpsStatus('idle', 'GPS');
+        (err) => {
+          this.locationProbeInFlight = false;
+          this._applyLocationProbeError(err);
         },
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 15000 }
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 }
       );
+    }
+
+    _applyLocationProbeError(err) {
+      if (err && err.code === 1) {
+        this._setLocationStatus('denied');
+        this.onGpsStatus('poor', 'Denied');
+      } else if (err && err.code === 2) {
+        this._setLocationStatus('off');
+        this.onGpsStatus('poor', 'Off');
+      } else {
+        const stale = !this.lastGpsEventTs || Date.now() - this.lastGpsEventTs > 12000;
+        if (stale) {
+          this._setLocationStatus('off');
+          this.onGpsStatus('poor', 'Off');
+        } else {
+          this.onGpsStatus('fair', 'Retry');
+        }
+      }
+    }
+
+    /** Manually or automatically re-check whether Location/GPS is turned on */
+    recheckLocation(forceCenter = false) {
+      if (this.isDemo) return;
+      if (!navigator.geolocation) {
+        this._setLocationStatus('unsupported');
+        this.onGpsStatus('unavailable', 'No GPS');
+        return;
+      }
+      this.locateOnce(forceCenter);
+      if (this.state === 'tracking' && this.watchId == null) {
+        this._startGpsWatch();
+      }
+    }
+
+    /** Continuously watch for Location being turned off or back on while app is visible */
+    startLocationMonitor() {
+      if (this.locationMonitorId != null) return;
+      if (!navigator.geolocation) {
+        this._setLocationStatus('unsupported');
+        this.onGpsStatus('unavailable', 'No GPS');
+        return;
+      }
+
+      // React instantly when browser permission changes
+      if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+        navigator.permissions.query({ name: 'geolocation' }).then((status) => {
+          this.permissionStatus = status;
+          const syncPerm = () => {
+            if (this.isDemo) return;
+            if (status.state === 'denied') {
+              this._setLocationStatus('denied');
+              this.onGpsStatus('poor', 'Denied');
+            } else if (status.state === 'granted') {
+              this.recheckLocation(false);
+            }
+          };
+          syncPerm();
+          status.onchange = syncPerm;
+        }).catch(() => {});
+      }
+
+      // Periodic lightweight check every 6s when location is off/stale and tab is visible
+      this.locationMonitorId = setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+        if (this.isDemo) return;
+        const staleTracking = this.state === 'tracking' && (!this.lastGpsEventTs || Date.now() - this.lastGpsEventTs > 10000);
+        if (this.locationStatus !== 'ok' || staleTracking) {
+          this.recheckLocation(false);
+        }
+      }, 6000);
+    }
+
+    stopLocationMonitor() {
+      if (this.locationMonitorId != null) {
+        clearInterval(this.locationMonitorId);
+        this.locationMonitorId = null;
+      }
     }
 
     _emitGpsQuality(accuracy) {
@@ -459,6 +562,8 @@
 
       this.accuracyM = accuracy;
       this.altitudeM = altitude;
+      this.lastGpsEventTs = Date.now();
+      this._setLocationStatus('ok');
       this._emitGpsQuality(accuracy);
 
       // Update live puck even when paused so user can still see where they are on the map
@@ -558,14 +663,30 @@
     }
 
     _handleGpsError(err) {
+      const now = Date.now();
+      const shouldToast = now - this.lastGpsErrorToastTs > 15000;
       if (err.code === 1) {
+        this._setLocationStatus('denied');
         this.onGpsStatus('poor', 'Denied');
-        this.onError('Location permission denied. Enable GPS access or use Demo mode to test the app.');
+        if (shouldToast) {
+          this.lastGpsErrorToastTs = now;
+          this.onError('Location permission denied. Enable GPS access or use Demo mode to test the app.');
+        }
       } else if (err.code === 2) {
-        this.onGpsStatus('poor', 'Lost');
-        this.onError('GPS signal unavailable right now. Move outdoors for better reception.');
+        this._setLocationStatus('off');
+        this.onGpsStatus('poor', 'Off');
+        if (shouldToast) {
+          this.lastGpsErrorToastTs = now;
+          this.onError('Location is turned off. Turn on GPS in your device settings.');
+        }
       } else {
-        this.onGpsStatus('fair', 'Retry');
+        const stale = !this.lastGpsEventTs || now - this.lastGpsEventTs > 12000;
+        if (stale) {
+          this._setLocationStatus('off');
+          this.onGpsStatus('poor', 'Off');
+        } else {
+          this.onGpsStatus('fair', 'Retry');
+        }
       }
     }
 

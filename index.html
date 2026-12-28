@@ -29,7 +29,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
 
   <!-- App Styles -->
-  <link rel="stylesheet" href="./css/styles.css?v=13" />
+  <link rel="stylesheet" href="./css/styles.css?v=14" />
 </head>
 <body>
   <div class="app-shell" id="appShell" data-state="idle" data-sheet="default">
@@ -89,6 +89,22 @@
         </button>
       </div>
     </header>
+
+    <!-- ===== Location Off / Permission Alert Banner ===== -->
+    <div class="location-alert-banner hidden" id="locationAlertBanner" role="alert">
+      <div class="location-alert-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s7-6.2 7-12a7 7 0 0 0-11.2-5.6"></path>
+          <path d="M5.5 9.2A7 7 0 0 0 5 10c0 5.8 7 12 7 12"></path>
+          <line x1="2" y1="2" x2="22" y2="22"></line>
+        </svg>
+      </div>
+      <div class="location-alert-info">
+        <strong id="locationAlertTitle">Location is turned off</strong>
+        <span id="locationAlertDesc">Turn on Location in your phone settings to track trips.</span>
+      </div>
+      <button class="btn-sm btn-primary" id="locationRetryBtn" type="button">Check Again</button>
+    </div>
 
     <!-- ===== Recovery Banner (if an unfinished trip exists) ===== -->
     <div class="recovery-banner hidden" id="recoveryBanner" role="alert">
@@ -546,7 +562,7 @@
   <script src="./js/storage.js?v=13" defer></script>
   <script src="./js/speedometer.js?v=9" defer></script>
   <script src="./js/map.js?v=9" defer></script>
-  <script src="./js/tracker.js?v=12" defer></script>
-  <script src="./js/app.js?v=13" defer></script>
+  <script src="./js/tracker.js?v=14" defer></script>
+  <script src="./js/app.js?v=14" defer></script>
 </body>
 </html>

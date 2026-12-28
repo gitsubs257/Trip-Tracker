@@ -97,6 +97,11 @@
     const viewingTripMeta = $('viewingTripMeta');
     const exitViewingTripBtn = $('exitViewingTripBtn');
 
+    const locationAlertBanner = $('locationAlertBanner');
+    const locationAlertTitle = $('locationAlertTitle');
+    const locationAlertDesc = $('locationAlertDesc');
+    const locationRetryBtn = $('locationRetryBtn');
+
     const recoveryBanner = $('recoveryBanner');
     const recoveryDetails = $('recoveryDetails');
     const recoverResumeBtn = $('recoverResumeBtn');
@@ -172,6 +177,11 @@
         controlsIdle.classList.toggle('hidden', isActive);
         controlsActive.classList.toggle('hidden', !isActive);
         demoBanner.classList.toggle('hidden', !(isActive && meta.isDemo));
+        if (meta.isDemo && isActive) {
+          locationAlertBanner.classList.add('hidden');
+        } else {
+          updateLocationAlertBanner(tracker.locationStatus);
+        }
 
         const iconPause = pauseResumeBtn.querySelector('.icon-pause');
         const iconPlay = pauseResumeBtn.querySelector('.icon-play');
@@ -233,6 +243,9 @@
       onGpsStatus: (quality, label) => {
         gpsBadge.dataset.quality = quality;
         gpsLabel.textContent = label;
+      },
+      onLocationStatus: (status) => {
+        updateLocationAlertBanner(status);
       },
       onError: (msg) => U.showToast(msg, 3600),
       onPersist: (snap) => Storage.saveActiveTrip(snap)
@@ -1268,6 +1281,35 @@
       }
     });
 
+    function updateLocationAlertBanner(status) {
+      if (tracker.isDemo || status === 'ok' || status === 'checking') {
+        locationAlertBanner.classList.add('hidden');
+        return;
+      }
+      if (status === 'denied') {
+        locationAlertTitle.textContent = 'Location permission blocked';
+        locationAlertDesc.textContent = 'Allow location access in your browser settings to track trips.';
+      } else if (status === 'unsupported') {
+        locationAlertTitle.textContent = 'GPS not available';
+        locationAlertDesc.textContent = 'This browser does not support location tracking. Try Demo mode.';
+      } else {
+        locationAlertTitle.textContent = 'Location is turned off';
+        locationAlertDesc.textContent = 'Turn on Location in your phone settings — we will reconnect automatically.';
+      }
+      locationAlertBanner.classList.remove('hidden');
+    }
+
+    locationRetryBtn.addEventListener('click', () => {
+      U.showToast('Checking location…', 1500);
+      tracker.recheckLocation(true);
+    });
+
+    gpsBadge.addEventListener('click', () => {
+      if (tracker.isDemo) return;
+      U.showToast('Checking GPS signal…', 1500);
+      tracker.recheckLocation(true);
+    });
+
     // Save snapshot immediately when backgrounded/locked; recover GPS & Wake Lock on return
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
@@ -1277,6 +1319,9 @@
         }
       } else if (document.visibilityState === 'visible') {
         tracker.onAppResume();
+        if (!tracker.isDemo && tracker.locationStatus !== 'ok') {
+          tracker.recheckLocation(false);
+        }
       }
     });
     window.addEventListener('pagehide', () => {
@@ -1382,7 +1427,8 @@
       recoveryBanner.classList.remove('hidden');
     }
 
-    // Attempt initial GPS lock cleanly
+    // Start continuous location monitor & initial GPS lock
+    tracker.startLocationMonitor();
     tracker.locateOnce();
 
     // Register lightweight PWA service worker and prompt user to reload on new versions

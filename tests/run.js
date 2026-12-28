@@ -91,6 +91,17 @@ async function main() {
   assert.strictEqual(corners[0].lng, 77.59);
   console.log('PASS: Demo corner vertex preservation');
 
+  // 6b. Unit test continuous location-off detection callbacks
+  const statuses = [];
+  const locTracker = new global.WP_TripTracker({
+    onLocationStatus: (s) => statuses.push(s)
+  });
+  locTracker._applyLocationProbeError({ code: 2 });
+  locTracker._applyLocationProbeError({ code: 1 });
+  locTracker._setLocationStatus('ok');
+  assert.deepStrictEqual(statuses, ['off', 'denied', 'ok']);
+  console.log('PASS: Location-off status monitor transitions');
+
   // 7. Offline mocked test for js/routing.js match -> routeWaypointBatch fallback
   const origFetch = global.fetch;
   let routeFallbackHit = false;
