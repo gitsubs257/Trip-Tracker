@@ -108,6 +108,7 @@
     const recoverDiscardBtn = $('recoverDiscardBtn');
 
     const sheetHandleBar = $('sheetHandleBar');
+    const cockpitPanel = $('cockpitPanel');
     const sheetToggleBtn = $('sheetToggleBtn');
     const sheetCollapseBtn = $('sheetCollapseBtn');
     const sheetExpandBtn = $('sheetExpandBtn');
@@ -282,10 +283,44 @@
       }
     }
 
+    let sheetAnimRaf = null;
     function setSheetState(next) {
+      if (next === currentSheetState) return;
+      const isMobile = window.innerWidth < 900 && cockpitPanel;
+      const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      if (!isMobile || prefersReduced) {
+        currentSheetState = next;
+        appShell.dataset.sheet = next;
+        return;
+      }
+
+      // FLIP: measure old top position, apply new state, invert with GPU transform, then glide to 0
+      if (sheetAnimRaf) {
+        cancelAnimationFrame(sheetAnimRaf);
+        sheetAnimRaf = null;
+      }
+      const beforeTop = cockpitPanel.getBoundingClientRect().top;
       currentSheetState = next;
+      cockpitPanel.classList.add('is-dragging');
+      cockpitPanel.style.transform = '';
       appShell.dataset.sheet = next;
-      setTimeout(() => mapCtrl.invalidateSize(), 260);
+      const afterTop = cockpitPanel.getBoundingClientRect().top;
+      const deltaY = beforeTop - afterTop;
+
+      if (Math.abs(deltaY) < 2) {
+        cockpitPanel.classList.remove('is-dragging');
+        return;
+      }
+
+      cockpitPanel.style.transform = `translate3d(0, ${deltaY}px, 0)`;
+      // Force layout commit so browser registers starting transform before transition
+      void cockpitPanel.offsetHeight;
+      sheetAnimRaf = requestAnimationFrame(() => {
+        cockpitPanel.classList.remove('is-dragging');
+        cockpitPanel.style.transform = 'translate3d(0, 0, 0)';
+        sheetAnimRaf = null;
+      });
     }
 
     function renderTelemetry(t) {
@@ -792,27 +827,92 @@
     // Sheet size controls & touch swipe gestures
     sheetCollapseBtn.addEventListener('click', () => setSheetState('collapsed'));
     sheetExpandBtn.addEventListener('click', () => setSheetState('expanded'));
+    let suppressNextToggleClick = false;
     sheetToggleBtn.addEventListener('click', () => {
+      if (suppressNextToggleClick) {
+        suppressNextToggleClick = false;
+        return;
+      }
       if (currentSheetState === 'collapsed') setSheetState('default');
       else if (currentSheetState === 'default') setSheetState('expanded');
       else setSheetState('default');
     });
     collapsedSpeedChip.addEventListener('click', () => setSheetState('default'));
 
+    // Silky 60fps finger-following drag + velocity flick for mobile bottom sheet
     let touchStartY = null;
+    let touchStartTime = 0;
+    let dragDeltaY = 0;
+    let dragRaf = null;
+    let didDragMove = false;
+
     sheetHandleBar.addEventListener('touchstart', (e) => {
-      if (e.touches.length === 1) touchStartY = e.touches[0].clientY;
+      if (e.touches.length !== 1 || window.innerWidth >= 900) return;
+      touchStartY = e.touches[0].clientY;
+      touchStartTime = performance.now();
+      dragDeltaY = 0;
+      didDragMove = false;
+      cockpitPanel.classList.add('is-dragging');
     }, { passive: true });
-    sheetHandleBar.addEventListener('touchend', (e) => {
-      if (touchStartY == null) return;
-      const dy = e.changedTouches[0].clientY - touchStartY;
-      touchStartY = null;
-      if (dy < -36) {
-        setSheetState(currentSheetState === 'collapsed' ? 'default' : 'expanded');
-      } else if (dy > 36) {
-        setSheetState(currentSheetState === 'expanded' ? 'default' : 'collapsed');
+
+    sheetHandleBar.addEventListener('touchmove', (e) => {
+      if (touchStartY == null || e.touches.length !== 1 || window.innerWidth >= 900) return;
+      const rawDy = e.touches[0].clientY - touchStartY;
+      if (Math.abs(rawDy) > 4) didDragMove = true;
+      // Soft rubber-band resistance at top/bottom limits
+      if (currentSheetState === 'expanded' && rawDy < 0) {
+        dragDeltaY = rawDy * 0.2;
+      } else if (currentSheetState === 'collapsed' && rawDy > 0) {
+        dragDeltaY = rawDy * 0.2;
+      } else {
+        dragDeltaY = rawDy;
+      }
+      if (!dragRaf) {
+        dragRaf = requestAnimationFrame(() => {
+          cockpitPanel.style.transform = `translate3d(0, ${dragDeltaY}px, 0)`;
+          dragRaf = null;
+        });
       }
     }, { passive: true });
+
+    const finishSheetDrag = () => {
+      if (touchStartY == null) return;
+      if (dragRaf) {
+        cancelAnimationFrame(dragRaf);
+        dragRaf = null;
+      }
+      const dt = Math.max(16, performance.now() - touchStartTime);
+      const velocity = dragDeltaY / dt; // px/ms
+      const dy = dragDeltaY;
+      const moved = didDragMove;
+      touchStartY = null;
+      dragDeltaY = 0;
+      didDragMove = false;
+      cockpitPanel.classList.remove('is-dragging');
+      if (moved) {
+        suppressNextToggleClick = true;
+        setTimeout(() => { suppressNextToggleClick = false; }, 120);
+      }
+
+      // Fast flick (> 0.35 px/ms) or drag > 40px transitions smoothly
+      if (moved && (dy < -40 || velocity < -0.35)) {
+        const next = currentSheetState === 'collapsed' ? 'default' : 'expanded';
+        if (next !== currentSheetState) {
+          setSheetState(next);
+          return;
+        }
+      } else if (moved && (dy > 40 || velocity > 0.35)) {
+        const next = currentSheetState === 'expanded' ? 'default' : 'collapsed';
+        if (next !== currentSheetState) {
+          setSheetState(next);
+          return;
+        }
+      }
+      cockpitPanel.style.transform = 'translate3d(0, 0, 0)';
+    };
+
+    sheetHandleBar.addEventListener('touchend', finishSheetDrag, { passive: true });
+    sheetHandleBar.addEventListener('touchcancel', finishSheetDrag, { passive: true });
 
     // Trip Start / Demo / Pause / Stop
     startTripBtn.addEventListener('click', () => {

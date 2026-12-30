@@ -732,7 +732,13 @@ button {
   box-shadow: var(--shadow-sheet);
   padding-bottom: var(--safe-bottom);
   max-height: 82dvh;
-  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), max-height 0.28s ease;
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+  transition: transform 0.36s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.cockpit-panel.is-dragging {
+  transition: none !important;
 }
 
 .sheet-handle-bar {
@@ -743,6 +749,12 @@ button {
   padding: 6px 14px 4px;
   flex-shrink: 0;
   touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.sheet-handle-bar:active {
+  cursor: grabbing;
 }
 
 .sheet-handle-btn {
@@ -782,7 +794,42 @@ button {
 .cockpit-scroll {
   overflow-y: auto;
   overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 2px 14px 10px;
+}
+
+/* Smooth GPU fade/scale reveal when switching sheet states on mobile */
+@keyframes sheetItemReveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.app-shell[data-sheet="default"] .hero-metrics,
+.app-shell[data-sheet="expanded"] .hero-metrics {
+  animation: sheetItemReveal 0.32s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.app-shell[data-sheet="expanded"] .secondary-stats,
+.app-shell[data-sheet="expanded"] .utility-row {
+  animation: sheetItemReveal 0.36s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.speedometer-wrap {
+  width: 100%;
+  max-width: 146px;
+  margin: 0 auto;
+  aspect-ratio: 1 / 0.84;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform;
+  transition: max-width 0.32s cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 /* Mobile Sheet States */
@@ -807,16 +854,6 @@ button {
   grid-template-columns: 146px 1fr;
   align-items: center;
   gap: 10px;
-}
-
-.speedometer-wrap {
-  width: 100%;
-  max-width: 146px;
-  margin: 0 auto;
-  aspect-ratio: 1 / 0.84;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .speedometer-svg {
