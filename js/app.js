@@ -109,7 +109,7 @@
 
     const sheetHandleBar = $('sheetHandleBar');
     const cockpitPanel = $('cockpitPanel');
-    const controlsBarEl = cockpitPanel ? cockpitPanel.querySelector('.controls-bar') : null;
+    const controlsBarEl = document.querySelector('.controls-bar');
     const heroMetricsEl = cockpitPanel ? cockpitPanel.querySelector('.hero-metrics') : null;
     const cockpitScrollEl = cockpitPanel ? cockpitPanel.querySelector('.cockpit-scroll') : null;
     const sheetToggleBtn = $('sheetToggleBtn');

@@ -31,7 +31,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
 
   <!-- App Styles -->
-  <link rel="stylesheet" href="./css/styles.css?v=18" />
+  <link rel="stylesheet" href="./css/styles.css?v=19" />
 </head>
 <body>
   <div class="app-shell" id="appShell" data-state="idle" data-sheet="default">
@@ -314,48 +314,48 @@
           <div class="recent-list" id="desktopRecentList"></div>
         </section>
       </div>
-
-      <!-- ===== Primary Thumb-Friendly Controls Bar ===== -->
-      <footer class="controls-bar" role="region" aria-label="Trip controls">
-        <!-- IDLE controls -->
-        <div class="controls-group" id="controlsIdle">
-          <button class="ctrl-btn ctrl-start" id="startTripBtn" type="button">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
-              <polygon points="6 4 20 12 6 20 6 4"></polygon>
-            </svg>
-            <span>Start Trip</span>
-          </button>
-          <button class="ctrl-btn ctrl-demo" id="demoTripBtn" type="button" title="Test with a simulated live route">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M5 12h14"></path>
-              <path d="M12 5l7 7-7 7"></path>
-            </svg>
-            <span>Demo</span>
-          </button>
-        </div>
-
-        <!-- TRACKING / PAUSED controls -->
-        <div class="controls-group hidden" id="controlsActive">
-          <button class="ctrl-btn ctrl-pause" id="pauseResumeBtn" type="button">
-            <svg class="icon-pause" viewBox="0 0 24 24" width="21" height="21" fill="currentColor">
-              <rect x="6" y="4" width="4" height="16" rx="1"></rect>
-              <rect x="14" y="4" width="4" height="16" rx="1"></rect>
-            </svg>
-            <svg class="icon-play hidden" viewBox="0 0 24 24" width="21" height="21" fill="currentColor">
-              <polygon points="6 4 20 12 6 20 6 4"></polygon>
-            </svg>
-            <span id="pauseResumeLabel">Pause</span>
-          </button>
-
-          <button class="ctrl-btn ctrl-stop" id="stopTripBtn" type="button">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-              <rect x="5" y="5" width="14" height="14" rx="2.5"></rect>
-            </svg>
-            <span>Stop</span>
-          </button>
-        </div>
-      </footer>
     </aside>
+
+    <!-- ===== Primary Thumb-Friendly Controls Bar (pinned directly to viewport on mobile) ===== -->
+    <footer class="controls-bar" role="region" aria-label="Trip controls">
+      <!-- IDLE controls -->
+      <div class="controls-group" id="controlsIdle">
+        <button class="ctrl-btn ctrl-start" id="startTripBtn" type="button">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+            <polygon points="6 4 20 12 6 20 6 4"></polygon>
+          </svg>
+          <span>Start Trip</span>
+        </button>
+        <button class="ctrl-btn ctrl-demo" id="demoTripBtn" type="button" title="Test with a simulated live route">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 12h14"></path>
+            <path d="M12 5l7 7-7 7"></path>
+          </svg>
+          <span>Demo</span>
+        </button>
+      </div>
+
+      <!-- TRACKING / PAUSED controls -->
+      <div class="controls-group hidden" id="controlsActive">
+        <button class="ctrl-btn ctrl-pause" id="pauseResumeBtn" type="button">
+          <svg class="icon-pause" viewBox="0 0 24 24" width="21" height="21" fill="currentColor">
+            <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+            <rect x="14" y="4" width="4" height="16" rx="1"></rect>
+          </svg>
+          <svg class="icon-play hidden" viewBox="0 0 24 24" width="21" height="21" fill="currentColor">
+            <polygon points="6 4 20 12 6 20 6 4"></polygon>
+          </svg>
+          <span id="pauseResumeLabel">Pause</span>
+        </button>
+
+        <button class="ctrl-btn ctrl-stop" id="stopTripBtn" type="button">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+            <rect x="5" y="5" width="14" height="14" rx="2.5"></rect>
+          </svg>
+          <span>Stop</span>
+        </button>
+      </div>
+    </footer>
 
     <!-- ===== Trip History Drawer ===== -->
     <div class="overlay hidden" id="historyOverlay">
@@ -565,6 +565,6 @@
   <script src="./js/speedometer.js?v=9" defer></script>
   <script src="./js/map.js?v=16" defer></script>
   <script src="./js/tracker.js?v=14" defer></script>
-  <script src="./js/app.js?v=18" defer></script>
+  <script src="./js/app.js?v=19" defer></script>
 </body>
 </html>
