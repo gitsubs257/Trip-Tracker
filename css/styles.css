@@ -717,7 +717,7 @@ button {
 .route-pin-start { background: #10B981; }
 .route-pin-end { background: #EF4444; }
 
-/* ===== Mobile Bottom Sheet Cockpit ===== */
+/* ===== Mobile Bottom Sheet Cockpit (GPU-only continuous translate3d sheet) ===== */
 .cockpit-panel {
   position: fixed;
   left: 0;
@@ -730,11 +730,13 @@ button {
   border-top: 1px solid var(--border);
   border-radius: var(--radius-xl) var(--radius-xl) 0 0;
   box-shadow: var(--shadow-sheet);
-  padding-bottom: var(--safe-bottom);
-  max-height: 82dvh;
+  height: var(--sheet-h, 76dvh);
+  max-height: calc(100dvh - 76px - var(--safe-top));
+  padding-bottom: calc(var(--controls-h, 78px) + var(--safe-bottom));
   will-change: transform;
-  transform: translate3d(0, 0, 0);
-  transition: transform 0.36s cubic-bezier(0.32, 0.72, 0, 1);
+  transform: translate3d(0, var(--sheet-y, 0px), 0);
+  transition: transform 0.44s cubic-bezier(0.22, 1, 0.36, 1);
+  contain: layout style;
 }
 
 .cockpit-panel.is-dragging {
@@ -746,7 +748,7 @@ button {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 6px 14px 4px;
+  padding: 8px 14px 6px;
   flex-shrink: 0;
   touch-action: none;
   cursor: grab;
@@ -792,50 +794,32 @@ button {
 .sheet-mini-btn:hover { background: var(--surface-muted); color: var(--text-primary); }
 
 .cockpit-scroll {
+  flex: 1;
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
-  padding: 2px 14px 10px;
+  padding: 2px 14px 18px;
 }
 
-/* Smooth GPU fade/scale reveal when switching sheet states on mobile */
-@keyframes sheetItemReveal {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 10px, 0) scale(0.98);
+/* When sheet isn't expanded on mobile, allow dragging smoothly from anywhere on the speedometer bar */
+@media (max-width: 899px) {
+  .app-shell:not([data-sheet="expanded"]) .cockpit-scroll {
+    touch-action: none;
+    overflow-y: hidden;
   }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-.app-shell[data-sheet="default"] .hero-metrics,
-.app-shell[data-sheet="expanded"] .hero-metrics {
-  animation: sheetItemReveal 0.32s cubic-bezier(0.32, 0.72, 0, 1);
-}
-
-.app-shell[data-sheet="expanded"] .secondary-stats,
-.app-shell[data-sheet="expanded"] .utility-row {
-  animation: sheetItemReveal 0.36s cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .speedometer-wrap {
   width: 100%;
-  max-width: 146px;
+  max-width: 162px;
   margin: 0 auto;
   aspect-ratio: 1 / 0.84;
   display: flex;
   align-items: center;
   justify-content: center;
-  will-change: transform;
-  transition: max-width 0.32s cubic-bezier(0.32, 0.72, 0, 1);
 }
 
-/* Mobile Sheet States */
-.app-shell[data-sheet="collapsed"] .cockpit-scroll {
-  display: none;
-}
+/* Mobile Sheet States (no display:none / layout reflow — pure GPU translate3d!) */
 .app-shell[data-sheet="collapsed"] .sheet-collapse-hide {
   display: none;
 }
@@ -848,10 +832,10 @@ button {
   pointer-events: none;
 }
 
-/* Hero Metrics: Side-by-side compact on mobile default */
+/* Hero Metrics: consistent side-by-side layout on mobile so dragging never jumps or reflows */
 .hero-metrics {
   display: grid;
-  grid-template-columns: 146px 1fr;
+  grid-template-columns: 158px 1fr;
   align-items: center;
   gap: 10px;
 }
@@ -917,9 +901,9 @@ button {
   color: var(--text-muted);
 }
 
-/* Secondary Telemetry & Utility (hidden in default mobile sheet, revealed in expanded & desktop) */
+/* Secondary telemetry & utility always rendered on mobile inside the sheet so dragging reveals them smoothly */
 .secondary-stats {
-  display: none;
+  display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   margin-top: 12px;
@@ -949,7 +933,8 @@ button {
 }
 
 .utility-row {
-  display: none;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   margin-top: 12px;
@@ -1010,26 +995,7 @@ button {
   color: var(--text-muted);
 }
 
-/* Mobile Expanded Mode: Full Dashboard Speedometer! */
-.app-shell[data-sheet="expanded"] .hero-metrics {
-  grid-template-columns: 1fr;
-  gap: 14px;
-}
-.app-shell[data-sheet="expanded"] .speedometer-wrap {
-  max-width: 265px;
-}
-.app-shell[data-sheet="expanded"] .stat-card {
-  padding: 12px 13px;
-}
-.app-shell[data-sheet="expanded"] .stat-value {
-  font-size: 22px;
-}
-.app-shell[data-sheet="expanded"] .secondary-stats {
-  display: grid;
-}
-.app-shell[data-sheet="expanded"] .utility-row {
-  display: flex;
-}
+/* No layout change between default and expanded on mobile — smooth GPU reveal instead! */
 
 /* Desktop recent trips hidden on mobile */
 .desktop-recent {
@@ -1037,9 +1003,14 @@ button {
   margin-top: 18px;
 }
 
-/* ===== Primary Thumb-Friendly Controls Bar ===== */
+/* ===== Primary Thumb-Friendly Controls Bar (pinned at bottom on mobile so sheet glides smoothly behind it) ===== */
 .controls-bar {
-  padding: 8px 14px 12px;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 560;
+  padding: 10px 14px calc(12px + var(--safe-bottom));
   border-top: 1px solid var(--border);
   background: var(--surface);
   flex-shrink: 0;
@@ -1621,6 +1592,9 @@ button {
     grid-row: 1;
     max-height: 100dvh;
     height: 100dvh;
+    padding-bottom: 0;
+    transform: none !important;
+    transition: none !important;
     border-radius: 0;
     border-top: none;
     border-right: 1px solid var(--border);
@@ -1639,7 +1613,10 @@ button {
   .speedometer-wrap { max-width: 155px; }
   .stat-card { padding: 6px 8px; }
   .stat-value { font-size: 16px; }
-  .controls-bar { padding: 8px 12px; }
+  .controls-bar {
+    position: static;
+    padding: 8px 12px;
+  }
   .ctrl-btn { height: 42px; font-size: 13.5px; }
   .map-stage {
     grid-column: 2;
@@ -1683,6 +1660,8 @@ button {
     grid-row: 2;
     max-height: none;
     height: calc(100dvh - 62px);
+    transform: none !important;
+    transition: none !important;
     border-radius: 0;
     border-top: none;
     border-right: 1px solid var(--border);
@@ -1800,6 +1779,7 @@ button {
   }
 
   .controls-bar {
+    position: static;
     padding: 14px 18px 18px;
   }
 
