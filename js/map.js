@@ -8,7 +8,8 @@
       url: 'https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',
       fallbackUrls: [
         'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
-        'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+        'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png'
       ],
       cssClass: 'map-style-standard',
       options: {
@@ -21,7 +22,8 @@
       url: 'https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',
       fallbackUrls: [
         'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
-        'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+        'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png'
       ],
       cssClass: 'map-style-light',
       options: {
@@ -34,7 +36,8 @@
       url: 'https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',
       fallbackUrls: [
         'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
-        'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+        'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png'
       ],
       cssClass: 'map-style-dark',
       options: {
@@ -47,7 +50,8 @@
       url: 'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
       fallbackUrls: [
         'https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',
-        'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+        'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png'
       ],
       cssClass: 'map-style-osm',
       options: {

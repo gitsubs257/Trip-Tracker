@@ -1,5 +1,5 @@
-const CACHE_NAME = 'waypulse-v15';
-const RUNTIME_CACHE = 'waypulse-runtime-v15';
+const CACHE_NAME = 'waypulse-v16';
+const RUNTIME_CACHE = 'waypulse-runtime-v16';
 
 const APP_SHELL = [
   '/',
@@ -9,7 +9,7 @@ const APP_SHELL = [
   '/js/routing.js?v=13',
   '/js/storage.js?v=13',
   '/js/speedometer.js?v=9',
-  '/js/map.js?v=15',
+  '/js/map.js?v=16',
   '/js/tracker.js?v=14',
   '/js/app.js?v=14',
   '/manifest.json',
@@ -99,19 +99,26 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Third-party static libraries (Leaflet, Google Fonts): cache-first with background refresh
+  // Note: server CSP connect-src must explicitly allow these origins for SW fetch() to succeed.
   if (isCdnLibrary(url)) {
     event.respondWith(
       caches.open(RUNTIME_CACHE).then(async (cache) => {
         const cached = await cache.match(request);
-        const networkPromise = fetch(request)
-          .then((response) => {
-            if (response && (response.ok || response.type === 'opaque')) {
-              cache.put(request, response.clone());
-            }
-            return response;
-          })
-          .catch(() => cached);
-        return cached || networkPromise;
+        if (cached) {
+          fetch(request)
+            .then((response) => {
+              if (response && (response.ok || response.type === 'opaque')) {
+                cache.put(request, response.clone());
+              }
+            })
+            .catch(() => {});
+          return cached;
+        }
+        const response = await fetch(request);
+        if (response && (response.ok || response.type === 'opaque')) {
+          cache.put(request, response.clone());
+        }
+        return response;
       })
     );
   }

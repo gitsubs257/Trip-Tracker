@@ -45,6 +45,23 @@ async function main() {
   assert(!/\brouteWaypoints\s*\(/.test(routingSrc), 'js/routing.js must call routeWaypointBatch, not routeWaypoints');
   console.log('PASS: routing fallback identifier check');
 
+  // 4b. Regression check: ensure server CSP connect-src allows every SW-intercepted CDN & tile host
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server', 'index.js'), 'utf8');
+  const connectMatch = serverSrc.match(/"connect-src ([^"]+)"/);
+  assert(connectMatch, 'server/index.js must define CSP connect-src');
+  for (const host of [
+    'https://unpkg.com',
+    'https://fonts.googleapis.com',
+    'https://fonts.gstatic.com',
+    'https://router.project-osrm.org',
+    'https://tile.openstreetmap.org',
+    'https://*.tile.openstreetmap.fr',
+    'https://*.basemaps.cartocdn.com'
+  ]) {
+    assert(connectMatch[1].includes(host), `CSP connect-src missing required host for SW fetch(): ${host}`);
+  }
+  console.log('PASS: CSP connect-src covers SW-intercepted CDNs & tile hosts');
+
   // 5. Unit test utils helpers
   global.window = global;
   require(path.join(ROOT, 'js', 'utils.js'));
